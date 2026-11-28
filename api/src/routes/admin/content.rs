@@ -29,6 +29,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/posts", get(list_posts).post(create_post))
         .route("/posts/{id}", get(get_post).put(update_post).delete(delete_post))
+        .route("/posts/{id}/archive", post(archive_post))
+        .route("/posts/{id}/unarchive", post(unarchive_post))
         .route("/pages", get(list_pages).post(create_page))
         .route("/pages/{id}", get(get_page).put(update_page).delete(delete_page))
         .route("/uploads", post(upload).layer(axum::extract::DefaultBodyLimit::max(MAX_UPLOAD + 64 * 1024)))
@@ -110,25 +112,56 @@ fn post_detail(v: Value) -> Value {
     v
 }
 
+/// Admin list status filter → static SQL (`scheduled` = published with a future date). `None` = all.
+fn status_sql(status: Option<&str>) -> AppResult<&'static str> {
+    Ok(match status.unwrap_or("") {
+        "" | "all" => "true",
+        "draft" => "status = 'draft'",
+        "archived" => "status = 'archived'",
+        "published" => "(status = 'published' AND (published_at IS NULL OR published_at <= now()))",
+        "scheduled" => "(status = 'published' AND published_at > now())",
+        _ => return Err(AppError::bad("invalid_status", "status must be all, published, draft, archived or scheduled")),
+    })
+}
+
 async fn list_posts(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
     a.require_admin()?;
-    let rows: Vec<(Value,)> = sqlx::query_as(
+    let cond = status_sql(q.status.as_deref())?;
+    let rows: Vec<(Value,)> = sqlx::query_as(&format!(
         "SELECT jsonb_build_object('id', id, 'slug', slug, 'title', title, 'status', status, 'published_at', published_at,
                 'tags', tags, 'author', author, 'updated_at', updated_at, 'cover', cover)
-         FROM posts WHERE ($1::text IS NULL OR title ILIKE $1) AND ($2::text IS NULL OR status = $2)
-         ORDER BY COALESCE(published_at, updated_at) DESC LIMIT $3 OFFSET $4",
-    )
+         FROM posts WHERE ($1::text IS NULL OR title ILIKE $1) AND {cond}
+         ORDER BY COALESCE(published_at, updated_at) DESC LIMIT $2 OFFSET $3"
+    ))
     .bind(q.like())
-    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
     .bind(q.limit())
     .bind(q.offset())
     .fetch_all(&st.db)
     .await?;
-    let (total,): (i64,) = sqlx::query_as("SELECT count(*) FROM posts WHERE ($1::text IS NULL OR title ILIKE $1)")
-        .bind(q.like())
-        .fetch_one(&st.db)
-        .await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|r| post_out(r.0)).collect::<Vec<_>>(), "total": total })))
+    // Filter-chip counts (search applied, status not) in one pass; `total` = the selected status.
+    let (all, published, draft, archived, scheduled): (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*),
+                count(*) FILTER (WHERE status = 'published' AND (published_at IS NULL OR published_at <= now())),
+                count(*) FILTER (WHERE status = 'draft'),
+                count(*) FILTER (WHERE status = 'archived'),
+                count(*) FILTER (WHERE status = 'published' AND published_at > now())
+         FROM posts WHERE ($1::text IS NULL OR title ILIKE $1)",
+    )
+    .bind(q.like())
+    .fetch_one(&st.db)
+    .await?;
+    let total = match q.status.as_deref().unwrap_or("") {
+        "published" => published,
+        "draft" => draft,
+        "archived" => archived,
+        "scheduled" => scheduled,
+        _ => all,
+    };
+    Ok(Json(json!({
+        "items": rows.into_iter().map(|r| post_out(r.0)).collect::<Vec<_>>(),
+        "total": total,
+        "counts": { "all": all, "published": published, "draft": draft, "archived": archived, "scheduled": scheduled },
+    })))
 }
 
 async fn get_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
@@ -152,8 +185,16 @@ async fn upsert_post(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: Post
         p.og_image = seo.og_image.filter(|s| !s.trim().is_empty());
     }
     let slug = slugify(if p.slug.is_empty() { &p.title } else { &p.slug });
-    if slug.is_empty() || !["draft", "published"].contains(&p.status.as_str()) {
+    if slug.is_empty() || !["draft", "published", "archived"].contains(&p.status.as_str()) {
         return Err(AppError::bad("invalid_post", "Title and a valid status are required"));
+    }
+    // `/journal/archive` and `/journal/tag/*` are routes, not posts.
+    if RESERVED_SLUGS.contains(&slug.as_str()) {
+        return Err(AppError::bad("reserved_slug", "That slug is used by the journal itself — pick another"));
+    }
+    // Archived = was published: it keeps its date and URL, so it needs a past publish date.
+    if p.status == "archived" && p.published_at.is_none_or(|d| d > Utc::now()) {
+        return Err(AppError::bad("archive_unpublished", "Only posts with a past publish date can be archived"));
     }
     if p.cover.as_ref().is_some_and(|c| c["alt"].as_str().unwrap_or_default().trim().is_empty()) {
         return Err(AppError::bad("alt_required", "Cover image needs alt text"));
@@ -197,6 +238,8 @@ async fn upsert_post(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: Post
     let after = snapshot(&mut tx, "posts", pid).await?;
     let action = match (&before, after["status"].as_str()) {
         (None, _) => "post.create",
+        (Some(b), Some("archived")) if b["status"] != "archived" => "post.archive",
+        (Some(b), Some(_)) if b["status"] == "archived" && after["status"] != "archived" => "post.unarchive",
         (Some(b), Some("published")) if b["status"] != "published" => "post.publish",
         _ => "post.update",
     };
@@ -211,6 +254,46 @@ async fn create_post(State(st): State<AppState>, a: AdminUser, Json(p): Json<Pos
 
 async fn update_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(p): Json<PostIn>) -> AppResult<Json<Value>> {
     Ok(Json(upsert_post(&st, &a, Some(id), p).await?))
+}
+
+const RESERVED_SLUGS: [&str; 2] = ["archive", "tag"];
+
+/// Row action: archive (published → archived) / unarchive (archived → published). The post keeps its
+/// date + URL. Audited `post.archive` / `post.unarchive`; public caches drop via `invalidate_on_write`.
+async fn set_archived(st: &AppState, a: &AdminUser, id: Uuid, archive: bool) -> AppResult<Value> {
+    a.require_admin()?;
+    let mut tx = st.db.begin().await?;
+    let before = snapshot(&mut tx, "posts", id).await?;
+    let (from, to, action) = if archive { ("published", "archived", "post.archive") } else { ("archived", "published", "post.unarchive") };
+    let updated = sqlx::query(
+        "UPDATE posts SET status = $2, updated_at = now()
+         WHERE id = $1 AND status = $3 AND published_at IS NOT NULL AND published_at <= now()",
+    )
+    .bind(id)
+    .bind(to)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Err(if archive {
+            AppError::Conflict("not_published", "Only live published posts can be archived".into())
+        } else {
+            AppError::Conflict("not_archived", "This post isn't archived".into())
+        });
+    }
+    let after = snapshot(&mut tx, "posts", id).await?;
+    audit::record(&mut tx, &a.ctx(), action, "post", Some(id.to_string()), Some(before), Some(after.clone())).await?;
+    tx.commit().await?;
+    Ok(post_detail(after))
+}
+
+async fn archive_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    Ok(Json(set_archived(&st, &a, id, true).await?))
+}
+
+async fn unarchive_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    Ok(Json(set_archived(&st, &a, id, false).await?))
 }
 
 async fn delete_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {

@@ -47,6 +47,10 @@ struct Ctx {
 #[path = "payments_tests.rs"]
 mod payments;
 
+/// Journal archive + archived posts (PLAN 61).
+#[path = "journal_tests.rs"]
+mod journal;
+
 async fn ctx() -> Option<Ctx> {
     let url = test_db_url()?;
     let db = PgPool::connect(&url).await.expect("connect test db");

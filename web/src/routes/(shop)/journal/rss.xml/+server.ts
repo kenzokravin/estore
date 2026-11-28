@@ -5,6 +5,7 @@ import type { RequestHandler } from './$types';
 const esc = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!);
 
 export const GET: RequestHandler = async (event) => {
+	// Published only: archived posts leave the feed but keep their URL (PLAN 61).
 	const posts = (await api(event).posts()).items;
 	const items = posts
 		.map(

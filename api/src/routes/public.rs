@@ -27,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/collections", get(list_collections))
         .route("/collections/{slug}", get(get_collection))
         .route("/posts", get(list_posts))
+        .route("/posts/archive", get(posts_archive))
         .route("/posts/{slug}", get(get_post))
         .route("/pages/{slug}", get(get_page))
         .route("/settings/public", get(public_settings))
@@ -417,38 +418,130 @@ pub struct PostSummary {
     pub published_at: Option<DateTime<Utc>>,
     pub tags: Vec<String>,
     pub author: String,
+    /// Archived posts stay live at their URL but leave the main list / RSS (PLAN 61).
+    pub archived: bool,
 }
 
-#[derive(Deserialize)]
-struct PostsQ {
-    page: Option<i64>,
-    tag: Option<String>,
-    per_page: Option<i64>,
+#[derive(Deserialize, Default)]
+pub struct PostsQ {
+    pub page: Option<i64>,
+    pub tag: Option<String>,
+    pub per_page: Option<i64>,
+    /// Australia/Sydney calendar year (2000–2100).
+    pub year: Option<String>,
+    /// 1–12; needs `year`.
+    pub month: Option<String>,
+    /// Also list archived posts (archive / month / tag pages). Default false.
+    pub include_archived: Option<String>,
 }
 
-pub const POST_PUBLISHED: &str = "status = 'published' AND published_at IS NOT NULL AND published_at <= now()";
+/// Validated `/api/posts` filter.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PostFilter {
+    pub page: i64,
+    pub per_page: i64,
+    pub tag: Option<String>,
+    pub year: Option<i32>,
+    pub month: Option<i32>,
+    pub include_archived: bool,
+}
 
-async fn list_posts(State(st): State<AppState>, Query(q): Query<PostsQ>) -> AppResult<Json<Paged<PostSummary>>> {
-    let per = q.per_page.unwrap_or(12).clamp(1, 50);
-    let page = q.page.unwrap_or(1).max(1);
-    let tag = q.tag.filter(|t| !t.is_empty());
-    let rows: Vec<(String, String, String, Option<Value>, Option<DateTime<Utc>>, Vec<String>, String, i64)> =
-        sqlx::query_as(&format!(
-            "SELECT slug, title, excerpt, cover, published_at, tags, author, count(*) OVER ()
-             FROM posts WHERE {POST_PUBLISHED} AND ($1::text IS NULL OR $1 = ANY(tags))
-             ORDER BY published_at DESC LIMIT $2 OFFSET $3"
-        ))
-        .bind(&tag)
-        .bind(per)
-        .bind((page - 1) * per)
-        .fetch_all(&st.db)
-        .await?;
-    let total = rows.first().map(|r| r.7).unwrap_or(0);
+fn bad_filter(msg: &str) -> AppError {
+    AppError::bad("invalid_filter", msg.to_string())
+}
+
+fn int_param(v: &Option<String>, name: &str, lo: i32, hi: i32) -> AppResult<Option<i32>> {
+    match v.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) => match s.parse::<i32>() {
+            Ok(n) if (lo..=hi).contains(&n) => Ok(Some(n)),
+            _ => Err(bad_filter(&format!("{name} must be {lo}–{hi}"))),
+        },
+    }
+}
+
+impl PostsQ {
+    pub fn validate(&self) -> AppResult<PostFilter> {
+        let year = int_param(&self.year, "year", 2000, 2100)?;
+        let month = int_param(&self.month, "month", 1, 12)?;
+        if month.is_some() && year.is_none() {
+            return Err(bad_filter("month needs a year"));
+        }
+        let include_archived = match self.include_archived.as_deref().map(str::trim) {
+            None | Some("") | Some("false") | Some("0") => false,
+            Some("true") | Some("1") => true,
+            _ => return Err(bad_filter("include_archived must be true or false")),
+        };
+        let tag = self.tag.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+        if tag.as_ref().is_some_and(|t| t.chars().count() > 60) {
+            return Err(bad_filter("tag is too long"));
+        }
+        Ok(PostFilter {
+            page: self.page.unwrap_or(1).clamp(1, 1000),
+            per_page: self.per_page.unwrap_or(12).clamp(1, 100),
+            tag,
+            year,
+            month,
+            include_archived,
+        })
+    }
+}
+
+/// Reachable at its URL + listed in the archive / month / tag pages and sitemap: published or archived.
+pub const POST_VISIBLE: &str = "status IN ('published','archived') AND published_at IS NOT NULL AND published_at <= now()";
+
+/// Paged post list. Year/month bounds are Australia/Sydney wall time, computed once per query (a
+/// constant range on `published_at`, so `posts_visible_published_idx` applies).
+pub async fn post_list(db: &sqlx::PgPool, f: &PostFilter) -> AppResult<Paged<PostSummary>> {
+    type Row = (String, String, String, Option<Value>, Option<DateTime<Utc>>, Vec<String>, String, bool, i64);
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "WITH b AS (
+            SELECT make_timestamp($4, COALESCE($5, 1), 1, 0, 0, 0) AT TIME ZONE 'Australia/Sydney' AS lo,
+                   (make_timestamp($4, COALESCE($5, 1), 1, 0, 0, 0)
+                      + CASE WHEN $5::int IS NULL THEN interval '1 year' ELSE interval '1 month' END) AT TIME ZONE 'Australia/Sydney' AS hi
+         )
+         SELECT slug, title, excerpt, cover, published_at, tags, author, status = 'archived', count(*) OVER ()
+         FROM posts, b
+         WHERE {POST_VISIBLE} AND (status = 'published' OR $1)
+           AND ($2::text IS NULL OR $2 = ANY(tags))
+           AND ($4::int IS NULL OR (published_at >= b.lo AND published_at < b.hi))
+         ORDER BY published_at DESC, slug LIMIT $3 OFFSET $6"
+    ))
+    .bind(f.include_archived)
+    .bind(&f.tag)
+    .bind(f.per_page)
+    .bind(f.year)
+    .bind(f.month)
+    .bind((f.page - 1) * f.per_page)
+    .fetch_all(db)
+    .await?;
+    let total = rows.first().map(|r| r.8).unwrap_or(0);
     let items = rows
         .into_iter()
-        .map(|r| PostSummary { slug: r.0, title: r.1, excerpt: r.2, cover: r.3, published_at: r.4, tags: r.5, author: r.6 })
+        .map(|r| PostSummary { slug: r.0, title: r.1, excerpt: r.2, cover: r.3, published_at: r.4, tags: r.5, author: r.6, archived: r.7 })
         .collect();
-    Ok(Json(Paged { items, total }))
+    Ok(Paged { items, total })
+}
+
+async fn list_posts(State(st): State<AppState>, Query(q): Query<PostsQ>) -> AppResult<Json<Paged<PostSummary>>> {
+    Ok(Json(post_list(&st.db, &q.validate()?).await?))
+}
+
+/// `GET /api/posts/archive`: published + archived posts grouped by Sydney year → month (newest first),
+/// plus tag counts. One aggregate query.
+async fn posts_archive(State(st): State<AppState>) -> AppResult<Json<Value>> {
+    let (years, tags): (Value, Value) = sqlx::query_as(&format!(
+        "WITH v AS (SELECT published_at AT TIME ZONE 'Australia/Sydney' AS local, tags FROM posts WHERE {POST_VISIBLE}),
+         m AS (SELECT extract(year FROM local)::int AS y, extract(month FROM local)::int AS mo, count(*) AS n FROM v GROUP BY 1, 2),
+         yr AS (SELECT y, sum(n)::bigint AS n, jsonb_agg(jsonb_build_object('month', mo, 'count', n) ORDER BY mo DESC) AS months
+                FROM m GROUP BY y)
+         SELECT (SELECT COALESCE(jsonb_agg(jsonb_build_object('year', y, 'count', n, 'months', months) ORDER BY y DESC), '[]') FROM yr),
+                (SELECT COALESCE(jsonb_agg(jsonb_build_object('tag', t, 'count', n) ORDER BY n DESC, t), '[]')
+                   FROM (SELECT t, count(*) AS n FROM v, unnest(v.tags) AS t GROUP BY t) x)"
+    ))
+    .fetch_one(&st.db)
+    .await?;
+    Ok(Json(json!({ "years": years, "tags": tags })))
 }
 
 #[derive(FromRow)]
@@ -464,12 +557,15 @@ struct PostRow {
     seo_title: Option<String>,
     seo_description: Option<String>,
     og_image: Option<String>,
+    archived: bool,
 }
 
+/// Archived posts stay reachable (200, same canonical) — only drafts / future posts 404.
 async fn get_post(State(st): State<AppState>, Path(slug): Path<String>) -> AppResult<Json<Value>> {
     let p: PostRow = sqlx::query_as(&format!(
-        "SELECT slug, title, excerpt, cover, published_at, tags, author, body_html, seo_title, seo_description, og_image
-         FROM posts WHERE slug = $1 AND {POST_PUBLISHED}"
+        "SELECT slug, title, excerpt, cover, published_at, tags, author, body_html, seo_title, seo_description, og_image,
+                status = 'archived' AS archived
+         FROM posts WHERE slug = $1 AND {POST_VISIBLE}"
     ))
     .bind(&slug)
     .fetch_optional(&st.db)
@@ -479,6 +575,7 @@ async fn get_post(State(st): State<AppState>, Path(slug): Path<String>) -> AppRe
     Ok(Json(json!({
         "slug": p.slug, "title": p.title, "excerpt": p.excerpt, "cover": p.cover,
         "published_at": p.published_at, "tags": p.tags, "author": p.author, "body_html": p.body_html,
+        "archived": p.archived,
         "seo": {
             "title": p.seo_title.unwrap_or_else(|| format!("{} | Southstar Journal", p.title)),
             "description": p.seo_description.unwrap_or(p.excerpt),
@@ -524,4 +621,34 @@ async fn fx(State(st): State<AppState>) -> AppResult<Json<Value>> {
         "rates": rows.iter().map(|r| (r.0.clone(), json!(r.1))).collect::<serde_json::Map<_, _>>(),
         "updated_at": rows.iter().map(|r| r.2).max(),
     })))
+}
+
+#[cfg(test)]
+mod post_filter_tests {
+    use super::PostsQ;
+
+    fn q(year: Option<&str>, month: Option<&str>, arch: Option<&str>) -> PostsQ {
+        PostsQ { year: year.map(Into::into), month: month.map(Into::into), include_archived: arch.map(Into::into), ..Default::default() }
+    }
+
+    #[test]
+    fn validates_year_month_and_flag() {
+        let f = q(Some("2026"), Some("11"), Some("true")).validate().unwrap();
+        assert_eq!((f.year, f.month, f.include_archived, f.page, f.per_page), (Some(2026), Some(11), true, 1, 12));
+        assert!(!q(None, None, None).validate().unwrap().include_archived);
+        assert!(!q(None, None, Some("0")).validate().unwrap().include_archived);
+        for bad in [
+            q(Some("1999"), None, None),
+            q(Some("abc"), None, None),
+            q(Some("2026"), Some("13"), None),
+            q(Some("2026"), Some("0"), None),
+            q(None, Some("5"), None),
+            q(None, None, Some("yes")),
+        ] {
+            assert!(bad.validate().is_err());
+        }
+        assert!(PostsQ { tag: Some("x".repeat(61)), ..Default::default() }.validate().is_err());
+        let f = PostsQ { tag: Some("  ".into()), per_page: Some(500), ..Default::default() }.validate().unwrap();
+        assert_eq!((f.tag, f.per_page), (None, 100));
+    }
 }

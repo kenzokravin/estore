@@ -6,7 +6,9 @@ import type {
 	CollectionRef,
 	List,
 	Page,
+	JournalArchive,
 	Post,
+	PostQuery,
 	PostSummary,
 	Product,
 	ProductSummary,
@@ -78,8 +80,12 @@ export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
 			withFallback<{ items: CollectionRef[] }>(() => get('/api/collections'), () => fallback.collections()).then((r) => r ?? { items: [] }),
 		collection: (slug: string) =>
 			withFallback<Collection>(() => get(`/api/collections/${encodeURIComponent(slug)}`), () => fallback.collection(slug, cur)),
-		posts: (p: { page?: string; tag?: string } = {}) =>
-			withFallback<List<PostSummary>>(() => get('/api/posts', p), () => fallback.posts()).then((r) => r ?? { items: [], total: 0 }),
+		posts: (p: PostQuery = {}) => {
+			const params: Record<string, string | undefined> = { ...p, include_archived: p.include_archived ? 'true' : undefined };
+			return withFallback<List<PostSummary>>(() => get('/api/posts', params), () => fallback.posts(p)).then((r) => r ?? { items: [], total: 0 });
+		},
+		postsArchive: () =>
+			withFallback<JournalArchive>(() => get('/api/posts/archive'), () => fallback.postsArchive()).then((r) => r ?? { years: [], tags: [] }),
 		post: (slug: string) => withFallback<Post>(() => get(`/api/posts/${encodeURIComponent(slug)}`), () => fallback.post(slug)),
 		page: (slug: string) => withFallback<Page>(() => get(`/api/pages/${encodeURIComponent(slug)}`), () => fallback.page(slug)),
 		// A sale is only ever live when the api says so. Offline → no sale, never a mock one.

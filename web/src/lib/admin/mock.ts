@@ -111,13 +111,18 @@ const MOCK: [RegExp, (m: RegExpMatchArray, q: URLSearchParams) => unknown][] = [
 	],
 	[
 		/^\/posts/,
-		() => ({
-			items: [
+		(_m, q) => {
+			const all = [
 				{ id: 'reading-the-water', slug: 'reading-the-water', title: 'Reading the Water', status: 'published', published_at: ago(200) },
-				{ id: 'made-for-salt', slug: 'made-for-salt', title: 'Made for Salt', status: 'scheduled', published_at: ago(-48) }
-			],
-			total: 2
-		})
+				{ id: 'made-for-salt', slug: 'made-for-salt', title: 'Made for Salt', status: 'scheduled', published_at: ago(-48) },
+				{ id: 'tide-tables-101', slug: 'tide-tables-101', title: 'Tide Tables 101', status: 'draft', published_at: null },
+				{ id: 'winter-range-preview', slug: 'winter-range-preview', title: 'Winter Range Preview', status: 'archived', published_at: ago(24 * 170) }
+			];
+			const st = q.get('status');
+			const items = st ? all.filter((p) => p.status === st) : all;
+			const n = (s: string) => all.filter((p) => p.status === s).length;
+			return { items, total: items.length, counts: { all: all.length, published: n('published'), draft: n('draft'), archived: n('archived'), scheduled: n('scheduled') } };
+		}
 	],
 	[
 		/^\/pages\/([^/?]+)/,

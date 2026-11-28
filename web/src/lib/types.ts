@@ -91,6 +91,14 @@ export type PostSummary = {
 	published_at: string;
 	tags: string[];
 	author: string;
+	/** Archived: still live at its URL + in the archive, but out of the main list / RSS (PLAN 61). */
+	archived?: boolean;
+};
+export type PostQuery = { page?: string; tag?: string; per_page?: string; year?: string; month?: string; include_archived?: boolean };
+/** `GET /api/posts/archive` — Australia/Sydney months, newest first. */
+export type JournalArchive = {
+	years: { year: number; count: number; months: { month: number; count: number }[] }[];
+	tags: { tag: string; count: number }[];
 };
 export type Post = PostSummary & {
 	body_html: string;

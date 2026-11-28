@@ -19,7 +19,7 @@
 .pill { display: inline-block; font-family: var(--font-body); font-variant-numeric: tabular-nums; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 8px; border: 1px solid var(--grey-3); white-space: nowrap; }
 .pill.on, .pill.active, .pill.published, .pill.confirmed, .pill.paid, .pill.sent { border-color: var(--ink); background: var(--ink); color: var(--white); }
 .pill.shipped { border-color: var(--ok); color: var(--ok); }
-.pill.refunded, .pill.off { color: var(--grey-2); }
+.pill.refunded, .pill.off, .pill.archived { color: var(--grey-2); }
 .pill.draft, .pill.pending, .pill.scheduled { border-style: dashed; }
 .a-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; align-items: end; }
 .a-filters .field { min-width: 140px; }

@@ -548,6 +548,10 @@ const g = {
 	},
 
 	// ── SEO / content ─────────────────────────────────────────────
+	archived_post: {
+		label: 'Archived Post',
+		definition: 'An older post you want to keep but stop promoting. It stays live at the same address (still in Google and the sitemap) with a small “archived” note, and still appears in the Journal Archive, month and topic pages — but it leaves the main Journal list, the home page, “Keep Reading” and the RSS feed. Unarchive puts it straight back.'
+	},
 	slug: {
 		label: 'Slug',
 		definition: 'The readable part of the page address, e.g. /journal/best-dry-bags. Lowercase words with hyphens. Changing it later breaks old links.'

@@ -3,9 +3,11 @@
 	import PostCard from '$lib/components/PostCard.svelte';
 	import NewsletterForm from '$lib/components/NewsletterForm.svelte';
 	import { SITE, abs } from '$lib/site';
+	import { monthLabel, monthPath, sydneyYM, tagPath } from '$lib/journal';
 
 	let { data } = $props();
 	const p = $derived(data.post);
+	const ym = $derived(sydneyYM(p.published_at));
 	const date = $derived(new Date(p.published_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' }));
 
 	const jsonld = $derived([
@@ -33,11 +35,17 @@
 	]);
 </script>
 
-<Seo title={p.seo.title || p.title} description={p.seo.description || p.excerpt} image={p.seo.og_image ?? p.cover?.url} type="article" {jsonld} />
+<Seo title={p.seo.title || p.title} description={p.seo.description || p.excerpt} image={p.seo.og_image ?? p.cover?.url} type="article" canonical="/journal/{p.slug}" {jsonld} />
 
 <article>
 	<header class="wrap head">
-		<p class="label"><a href="/journal">Journal</a> · <time datetime={p.published_at}>{date}</time> · {p.author}</p>
+		{#if p.archived}
+			<p class="archived" role="note">
+				<span class="label">Archived</span>
+				<span>This post is archived — some details may be out of date. <a href={monthPath(ym.year, ym.month)}>More from {monthLabel(ym.year, ym.month)}</a></span>
+			</p>
+		{/if}
+		<p class="label"><a href="/journal">Journal</a> · <a href={monthPath(ym.year, ym.month)}><time datetime={p.published_at}>{date}</time></a> · {p.author}</p>
 		<h1>{p.title}</h1>
 		<p class="ex">{p.excerpt}</p>
 	</header>
@@ -50,7 +58,7 @@
 		<div class="prose">{@html p.body_html}</div>
 		{#if p.tags.length}
 			<ul class="tags">
-				{#each p.tags as t (t)}<li><a class="label" href="/journal?tag={encodeURIComponent(t)}">#{t}</a></li>{/each}
+				{#each p.tags as t (t)}<li><a class="label" href={tagPath(t)}>#{t}</a></li>{/each}
 			</ul>
 		{/if}
 		<aside class="nl">
@@ -79,6 +87,25 @@
 	.head .label {
 		margin-bottom: 20px;
 	}
+	.archived {
+		display: flex;
+		align-items: baseline;
+		gap: 16px;
+		margin: 0 0 32px;
+		padding: 14px 16px;
+		background: var(--grey-1);
+		border-left: 2px solid var(--ink);
+		font-size: 14px;
+	}
+	.archived .label {
+		margin: 0;
+		color: var(--ink);
+		flex: none;
+	}
+	.archived a {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
 	.head h1 {
 		font-size: clamp(40px, 6.5vw, 96px);
 	}
@@ -104,6 +131,7 @@
 		padding: 0;
 		margin: 48px 0 0;
 		display: flex;
+		flex-wrap: wrap;
 		gap: 16px;
 	}
 	.nl {

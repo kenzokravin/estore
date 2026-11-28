@@ -22,7 +22,7 @@
 		cover: Image | null;
 		tags: string[];
 		author: string;
-		status: 'draft' | 'published' | 'scheduled';
+		status: 'draft' | 'published' | 'scheduled' | 'archived';
 		publish_at: string | null;
 		seo: { title: string; description: string; og_image: string | null };
 	};
@@ -48,6 +48,14 @@
 		});
 	});
 
+	const future = $derived(!!p?.publish_at && new Date(p.publish_at) > new Date());
+	const STATUSES: { value: PostIn['status']; label: string }[] = [
+		{ value: 'draft', label: 'Draft' },
+		{ value: 'published', label: 'Published' },
+		{ value: 'scheduled', label: 'Scheduled' },
+		{ value: 'archived', label: 'Archived' }
+	];
+
 	const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 	// datetime-local wants local "YYYY-MM-DDTHH:mm"
 	const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
@@ -70,6 +78,10 @@
 			err = 'Pick a publish date to schedule.';
 			return;
 		}
+		if (p.status === 'archived' && (!p.publish_at || new Date(p.publish_at) > new Date())) {
+			err = 'Only posts with a past publish date can be archived.';
+			return;
+		}
 		if (p.cover && !p.cover.alt.trim()) {
 			err = 'Cover image needs alt text.';
 			return;
@@ -80,7 +92,7 @@
 		try {
 			const body = { ...p, slug: p.slug || slugify(p.title) };
 			const r = isNew ? await adm.post<{ id: string }>('/posts', body) : await adm.put<{ id: string }>(`/posts/${id}`, body);
-			saved = p.status === 'published' ? 'Published' : p.status === 'scheduled' ? 'Scheduled' : 'Draft saved';
+			saved = { published: 'Published', scheduled: 'Scheduled', archived: 'Saved — archived (still live at its URL)', draft: 'Draft saved' }[p.status];
 			if (isNew && r?.id) goto(`/admin/journal/${r.id}`, { replaceState: true });
 		} catch (x) {
 			err = (x as Error).message;
@@ -98,9 +110,11 @@
 		</div>
 		<div class="actions">
 			<button class="btn ghost a-btn" disabled={saving} onclick={() => save('draft')}>Save Draft</button>
-			<button class="btn a-btn" disabled={saving} onclick={() => save(p?.publish_at && new Date(p.publish_at) > new Date() ? 'scheduled' : 'published')}>
-				{p?.publish_at && new Date(p.publish_at) > new Date() ? 'Schedule' : 'Publish'}
-			</button>
+			{#if p?.status === 'archived'}
+				<button class="btn a-btn" disabled={saving} onclick={() => save('archived')}>Save</button>
+			{:else}
+				<button class="btn a-btn" disabled={saving} onclick={() => save(future ? 'scheduled' : 'published')}>{future ? 'Schedule' : 'Publish'}</button>
+			{/if}
 		</div>
 	</header>
 	{#if err}<p class="notice err" role="alert">{err}</p>{/if}
@@ -118,7 +132,15 @@
 			<div class="a-stack">
 				<section class="a-card">
 					<h2>Publishing</h2>
-					<p><span class="pill {p.status}">{p.status}</span></p>
+					<label class="field">
+						<span>Status<Info term="archived_post" /></span>
+						<select bind:value={p.status}>
+							{#each STATUSES as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+						</select>
+					</label>
+					{#if p.status === 'archived'}
+						<p class="hint">Stays live at <a href="/journal/{p.slug || slugify(p.title)}" target="_blank" rel="noopener">/journal/{p.slug || slugify(p.title)}</a> with an “archived” note; leaves the main Journal list, home page and RSS.</p>
+					{/if}
 					<label class="field">
 						<span>Publish At (leave empty for now)</span>
 						<input type="datetime-local" value={toLocal(p.publish_at)} onchange={(e) => (p!.publish_at = e.currentTarget.value ? new Date(e.currentTarget.value).toISOString() : null)} />
@@ -162,6 +184,14 @@
 	}
 	.up {
 		cursor: pointer;
+	}
+	.hint {
+		font-size: 12px;
+		color: var(--grey-2);
+		margin: -4px 0 12px;
+	}
+	.hint a {
+		text-decoration: underline;
 	}
 	p {
 		margin: 0;

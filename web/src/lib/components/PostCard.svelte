@@ -12,7 +12,7 @@
 			<img src={post.cover.url} alt={post.cover.alt} width={post.cover.width} height={post.cover.height} loading="lazy" decoding="async" />
 		{/if}
 	</div>
-	<p class="label"><time datetime={post.published_at}>{date}</time>{#if post.tags[0]}&nbsp;· {post.tags[0]}{/if}</p>
+	<p class="label"><time datetime={post.published_at}>{date}</time>{#if post.tags[0]}&nbsp;· {post.tags[0]}{/if}{#if post.archived}<span class="arch">Archived</span>{/if}</p>
 	<h3>{post.title}</h3>
 	<p class="ex">{post.excerpt}</p>
 </a>
@@ -37,6 +37,12 @@
 	}
 	.label {
 		margin-bottom: 8px;
+	}
+	.arch {
+		margin-left: 10px;
+		border: 1px solid var(--grey-3);
+		padding: 2px 6px;
+		font-size: 10px;
 	}
 	h3 {
 		margin-bottom: 8px;

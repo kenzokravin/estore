@@ -1,12 +1,15 @@
 // Offline mock data so the storefront renders without the api. Used only when the api is unreachable.
 import { convertNice, money } from './currency';
+import { sydneyYM } from './journal';
 import type {
 	Cart,
 	Collection,
 	CollectionRef,
 	Image,
+	JournalArchive,
 	Page,
 	Post,
+	PostQuery,
 	PostSummary,
 	Product,
 	ProductSummary,
@@ -247,6 +250,18 @@ const POSTS: Post[] = [
 		author: 'Southstar',
 		body_html: '<p>We left the marina at dawn with no plan and a full esky.</p>',
 		seo: { title: 'A Weekend on the Bay', description: 'Two days on the water.', og_image: null }
+	},
+	{
+		slug: 'winter-range-preview',
+		title: 'Winter Range Preview',
+		excerpt: 'A first look at the cold-water layers we were testing last season.',
+		cover: img(1, 'Boat at a mooring on a grey morning'),
+		published_at: '2026-06-12T22:00:00Z',
+		tags: ['gear', 'stories'],
+		author: 'Southstar',
+		archived: true,
+		body_html: '<p>Before the winter range launched we spent a season testing layers on the coldest mornings we could find.</p>',
+		seo: { title: 'Winter Range Preview', description: 'A first look at our cold-water layers.', og_image: null }
 	}
 ];
 
@@ -326,8 +341,35 @@ export const fallback = {
 			products: SEEDS.filter((s) => s.collections.includes(slug)).map((s) => toSummary(s, cur))
 		};
 	},
-	posts(): { items: PostSummary[]; total: number } {
-		return { items: POSTS.map(summary), total: POSTS.length };
+	posts(q: PostQuery = {}): { items: PostSummary[]; total: number } {
+		let list = POSTS.filter((p) => q.include_archived || !p.archived);
+		if (q.tag) list = list.filter((p) => p.tags.includes(q.tag!));
+		if (q.year) list = list.filter((p) => sydneyYM(p.published_at).year === Number(q.year));
+		if (q.month) list = list.filter((p) => sydneyYM(p.published_at).month === Number(q.month));
+		const per = Number(q.per_page ?? 12);
+		const page = Number(q.page ?? 1);
+		return { items: list.slice((page - 1) * per, page * per).map(summary), total: list.length };
+	},
+	postsArchive(): JournalArchive {
+		const years = new Map<number, Map<number, number>>();
+		const tags = new Map<string, number>();
+		for (const p of POSTS) {
+			const { year, month } = sydneyYM(p.published_at);
+			const m = years.get(year) ?? new Map<number, number>();
+			m.set(month, (m.get(month) ?? 0) + 1);
+			years.set(year, m);
+			for (const t of p.tags) tags.set(t, (tags.get(t) ?? 0) + 1);
+		}
+		return {
+			years: [...years]
+				.sort((a, b) => b[0] - a[0])
+				.map(([year, m]) => ({
+					year,
+					count: [...m.values()].reduce((a, b) => a + b, 0),
+					months: [...m].sort((a, b) => b[0] - a[0]).map(([month, count]) => ({ month, count }))
+				})),
+			tags: [...tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag, count]) => ({ tag, count }))
+		};
 	},
 	post(slug: string): Post | null {
 		return POSTS.find((p) => p.slug === slug) ?? null;

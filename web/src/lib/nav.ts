@@ -25,6 +25,7 @@ export const MENU: NavSection[] = [
 		title: 'Discover',
 		links: [
 			{ href: '/journal', label: 'Journal' },
+			{ href: '/journal/archive', label: 'Archive' },
 			{ href: '/about', label: 'About' },
 			{ href: '/operators', label: 'Commercial Accounts' },
 			{ href: '/affiliates', label: 'Affiliates' }
