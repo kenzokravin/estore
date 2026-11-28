@@ -26,7 +26,22 @@ type Product = ProductSummary & {
   variants: Variant[];
   images: Image[];
   collections: { slug: string; title: string }[];
+  size_chart: SizeChart | null;                     // product override, else shared chart (name set only for shared)
   seo: { title: string; description: string; og_image: string | null };
+};
+
+// length_columns = columns the storefront converts on the cm/in toggle (default: numeric columns after the first).
+type SizeChart = { name: string | null; unit: 'cm' | 'in'; columns: string[]; rows: string[][]; length_columns?: number[] };
+
+type ProductList = {
+  items: ProductSummary[]; total: number; page: number; per_page: number;
+  facets: {
+    collections: { slug: string; title: string; count: number }[];   // every collection, count may be 0
+    sizes: { value: string; count: number }[];                       // `Size` option, else `Volume`; S→XXL, then numeric, then A–Z
+    colours: { value: string; count: number }[];                     // `Colour` option
+    price_min: Money | null; price_max: Money | null;                // effective price range (request currency)
+    in_stock: number; on_sale: number;
+  };
 };
 
 type Variant = {
@@ -49,8 +64,9 @@ type CartItem = { id: string; variant_id: string; product_slug: string; title: s
 | Method | Path | Body / Query | Returns |
 |---|---|---|---|
 | GET | `/api/health` | | `{ ok: true }` |
-| GET | `/api/products` | `?collection=&featured=&q=&sort=&page=` | `{ items: ProductSummary[], total }` |
+| GET | `/api/products` | `?collection=&size=&colour=&price_min=&price_max=&in_stock=&on_sale=&featured=&q=&sort=&page=&per_page=` | `ProductList` (see below) |
 | GET | `/api/products/:slug` | | `Product` |
+| GET | `/api/products/:slug/recommendations` | | `ProductSummary[]` (≤ 4): admin-pinned `related_product_ids` (in order) → co-purchased (order_items co-occurrence on paid/shipped orders) → same collection → featured fill. Excludes the product and anything with no stock. One ranking query; cached 60 s like other public GETs |
 | GET | `/api/collections` | | `{ items: {slug,title,hero}[] }` |
 | GET | `/api/collections/:slug` | | `Collection` |
 | GET | `/api/posts` | `?page=&tag=` | `{ items: PostSummary[], total }` |
@@ -72,6 +88,15 @@ type CartItem = { id: string; variant_id: string; product_slug: string; title: s
 | POST | `/api/visit` | `{ landing, referrer, utm_source, utm_medium, utm_campaign, utm_content, utm_term, ref }` | `{ ok }` (sets `ss_vid` + `ss_ref` cookies) |
 | POST | `/api/stripe/webhook` | Stripe event | 200 |
 
+### Product list filters (`GET /api/products`)
+
+- `collection`, `size`, `colour`: comma-separated values, OR within a param, AND across params (≤ 20 values each).
+- Variant-level filters (`size`, `colour`, `in_stock`, `on_sale`, price) must all hold for **the same variant** ("M in Navy, in stock, under $100").
+- `price_min` / `price_max`: request-currency **minor units**, compared against the variant's effective AUD price (live sales applied) converted at the current FX rate — approximate for non-AUD (nice rounding / per-currency overrides are display-only).
+- `on_sale=true`: a live sale price **or** `compare_at > price` (matches the `sale` badge). `in_stock=true`: stock > 0.
+- `sort`: `featured` (default) · `newest` · `price_asc` · `price_desc` · `relevance` (default when `q` is set). Anything else → 422 `invalid_sort` (whitelist → static SQL fragment, S8). Price sorts use the cheapest matching variant.
+- Facets are disjunctive: each facet's counts apply every filter except its own, so the shopper can widen a selection. Computed in SQL from one CTE (page + facets = 2 queries run concurrently, then the usual summary batch). `per_page` 1–100 (default 24), `page` ≤ 1000.
+
 ## Auth endpoints
 
 | `/api/account/register` `login` `logout` `magic-link` `me` `orders` `addresses` |
@@ -88,6 +113,8 @@ CRUD (`GET list`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`): `products` (incl.
 - **Hidden admin**: every `/api/admin/*` response has `X-Robots-Tag: noindex, nofollow` + `Cache-Control: no-store`. No/expired session → **404** (not 401). Login: 5/min/IP + 10/15 min/email, uniform `invalid_credentials`; `totp_required` (422) only after a correct password on a TOTP account. Session: 12 h absolute, 30 min idle.
 - **Audit (owner)**: `GET /api/admin/audit?actor=&entity_type=&entity_id=&action=&from=&to=&page=&per_page=&cursor=` → `{ items: AuditEntry[], total, next_cursor }` (keyset: pass `next_cursor` back as `cursor`). `GET /api/admin/audit.csv` (same filters). `actor` = uuid, email substring, or actor_type. `action` = prefix match.
 - **Orders**: list rows `{id, number, placed_at, email, status, total: Money, channel (label), channel_key, flag, …}` + `next_cursor`; detail adds `items[].line: Money`, `shipping_address` (flat), `code`, `history`, `visits`. `POST /orders/:id/refund {amount?, restock?, reason?, restock_items?: [{order_item_id, qty}]}` (empty body = full refund; see Phase 2 notes). `POST /orders/:id/cancel` (invoiced/pending only). `GET /orders.csv?status=`.
+- **Size charts** (editor writes, editor/fulfilment read): `GET /size-charts` → `{ items: [{ id, name, data: SizeChart, products, created_at, updated_at }] }`, `GET /size-charts/:id`, `POST /size-charts { name, data }`, `PUT /size-charts/:id`, `DELETE /size-charts/:id` (products using it fall back to no chart). `data` = `{ unit: 'cm'|'in', columns (1–12), rows (1–40, one cell per column), length_columns? }`; 422 `invalid_size_chart` / `duplicate_name` (case-insensitive). Audited `size_chart.create|update|delete`.
+- **Products** also accept/return `size_chart_id: uuid | null`, `size_chart: SizeChartData | null` (per-product override, wins over the shared chart) and `related_product_ids: uuid[]` (pinned "You May Also Like", ordered, ≤ 12; self and unknown ids dropped).
 - **Products**: GET detail = editor shape (`variants[].price_aud/compare_at_aud/prices{CUR:amount}`, `collections: slug[]`, `seo{}`); PUT/POST accept it. `variants[].stock` is only applied to **new** variants (opening count, `initial` movement); for existing variants it is a read-only echo and ignored — change stock with `POST /inventory/adjust` (delta + reason + note). Unknown fields → 422 (read-only echoes like `id`, `updated_at` allowed). List rows include `price: Money` (AUD from-price).
 - **Discounts**: `min_spend_aud`, `product_ids`, `collection_ids`, `uses`. **Posts**: `publish_at`, `status: scheduled` (= published + future date), `seo{}`. **Pages**: GET/PUT by slug or id; PUT to an unknown slug creates it. **Campaigns**: `send_at`; blocks `button{text,url}` (or `label/href`); `POST :id/send {send_at?}` schedules when future; `POST :id/test {email}`; list `opens/clicks` are ratios. **Collections**: PUT without `product_ids` keeps membership.
 - **Settings**: GET/PUT accept the UI shape (`shipping.{standard,express,free_threshold,operator}_aud`, `welcome_discount_percent`, `affiliate_default_discount/commission`) plus raw keys.
@@ -119,7 +146,7 @@ Roles (`AdminMe.role`): `owner | finance | editor | fulfilment`. Server must enf
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/api/sales/active` | `{ live: boolean, banner_text: string\|null, slug: string\|null, ends_at: string\|null }` (cacheable ≤ 60s) |
-| GET | `/api/products?on_sale=true&sort=` | `{ items: ProductSummary[], total }` — only products with ≥1 variant at an active sale price; `compare_at` = pre-sale price; `badges` includes `"sale"` |
+| GET | `/api/products?on_sale=true&sort=` | `ProductList` — products with ≥1 variant at an active sale price **or** marked down (`compare_at > price`); `compare_at` = pre-sale price; `badges` includes `"sale"` |
 
 ### Sales
 

@@ -1,7 +1,9 @@
 <script lang="ts">
 	import Seo from '$lib/components/Seo.svelte';
 	import PageHead from '$lib/components/PageHead.svelte';
-	import ProductGrid from '$lib/components/ProductGrid.svelte';
+	import Catalog from '$lib/components/Catalog.svelte';
+	import { activeCount } from '$lib/filters';
+	import { page } from '$app/state';
 	import { SITE, abs } from '$lib/site';
 
 	let { data } = $props();
@@ -31,20 +33,17 @@
 	]);
 </script>
 
-<Seo title={c.title} description={c.description ?? `Shop the Southstar ${c.title} collection.`} image={c.hero?.url} {jsonld} />
+<Seo
+	title={c.title}
+	description={c.description ?? `Shop the Southstar ${c.title} collection.`}
+	image={c.hero?.url}
+	canonical="/collections/{c.slug}"
+	noindex={activeCount(data.filters) > 0 || page.url.searchParams.has('sort')}
+	{jsonld}
+/>
 
 <PageHead kicker="Collection" title={c.title} lede={c.description} />
 
 <div class="wrap">
-	<div class="bar"><span class="label">{c.products.length} Products</span></div>
-	<ProductGrid products={c.products} />
+	<Catalog list={data.list} filters={data.filters} currency={data.currency} hideCollections />
 </div>
-
-<style>
-	.bar {
-		padding: 14px 0;
-		margin-bottom: 32px;
-		border-top: var(--rule-ink);
-		border-bottom: var(--rule);
-	}
-</style>

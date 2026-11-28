@@ -6,7 +6,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{FromRow, QueryBuilder};
+use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
         .route("/health", get(|| async { Json(json!({"ok": true})) }))
         .route("/products", get(list_products))
         .route("/products/{slug}", get(get_product))
+        .route("/products/{slug}/recommendations", get(recommendations))
         .route("/collections", get(list_collections))
         .route("/collections/{slug}", get(get_collection))
         .route("/posts", get(list_posts))
@@ -40,6 +41,7 @@ pub struct CurrencyQ {
 #[derive(Deserialize)]
 struct ListQ {
     currency: Option<String>,
+    /// Collection slug(s), comma separated (OR).
     collection: Option<String>,
     featured: Option<bool>,
     q: Option<String>,
@@ -47,6 +49,14 @@ struct ListQ {
     page: Option<i64>,
     per_page: Option<i64>,
     on_sale: Option<bool>,
+    in_stock: Option<bool>,
+    /// Size values, comma separated (OR). Matches the `Size` option, else `Volume`.
+    size: Option<String>,
+    /// Colour values, comma separated (OR).
+    colour: Option<String>,
+    /// Bounds in the request currency's minor units (compared on the AUD effective price at the current FX rate).
+    price_min: Option<i64>,
+    price_max: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -55,58 +65,253 @@ pub struct Paged<T> {
     pub total: i64,
 }
 
+/// Comma list → trimmed, de-duplicated values (capped). `None` when empty so SQL skips the filter.
+fn csv(s: Option<&str>) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for v in s.unwrap_or_default().split(',').map(str::trim).filter(|v| !v.is_empty()).take(20) {
+        let v: String = v.chars().take(60).collect();
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+const RELEVANCE: &str = "ts_rank(p.search, websearch_to_tsquery('english', $2)) DESC, similarity(p.title, $2) DESC, p.id";
+const FEATURED: &str = "p.featured DESC, p.sort, p.created_at DESC, p.id";
+
+/// Sort whitelist → static SQL fragment (SECURITY.md S8). `None` = unknown value (422).
+fn sort_sql(sort: Option<&str>, has_q: bool) -> Option<&'static str> {
+    Some(match sort.unwrap_or("") {
+        "" | "relevance" if has_q => RELEVANCE,
+        "" | "relevance" | "featured" => FEATURED,
+        "newest" => "p.created_at DESC, p.id",
+        "price_asc" => "m.min_eff ASC, p.sort, p.id",
+        "price_desc" => "m.min_eff DESC, p.sort, p.id",
+        _ => return None,
+    })
+}
+
+/// Shared CTEs for the product page + facets. Binds: $1 collections, $2 q, $3 featured, $4 sizes,
+/// $5 colours, $6 in_stock, $7 on_sale, $8 price_min_aud, $9 price_max_aud.
+/// `vflag` = one row per variant of a matching active product, with its effective AUD price (live
+/// sales applied, mirroring money::sale_amount) and one boolean per filter, so every facet can apply
+/// "all filters except its own" (disjunctive faceting) without another scan.
+const LIST_CTE: &str = "
+WITH pf AS (
+    SELECT p.id,
+           ($1::text[] IS NULL OR EXISTS (
+               SELECT 1 FROM collection_products cp JOIN collections c ON c.id = cp.collection_id
+               WHERE cp.product_id = p.id AND c.slug = ANY($1))) AS coll_ok
+    FROM products p
+    WHERE p.status = 'active'
+      AND ($2::text IS NULL OR p.search @@ websearch_to_tsquery('english', $2) OR p.title % $2)
+      AND ($3::bool IS NOT TRUE OR p.featured)
+),
+vf AS (
+    SELECT v.product_id, pf.coll_ok, x.eff,
+           COALESCE(v.options->>'Size', v.options->>'Volume') AS size,
+           v.options->>'Colour' AS colour,
+           v.stock > 0 AS in_stock,
+           (x.eff < v.price OR COALESCE(v.compare_at, 0) > v.price) AS on_sale
+    FROM pf
+    JOIN variants v ON v.product_id = pf.id
+    LEFT JOIN LATERAL (
+        SELECT min(LEAST(v.price, CASE WHEN sa.type = 'set_price' THEN GREATEST(sa.value, 0)
+                                       WHEN r.raw <= 0 THEN r.raw
+                                       ELSE (r.raw + 99) / 100 * 100 - 5 END)) AS aud
+        FROM sale_variant_snapshot s
+        JOIN sales sa ON sa.id = s.sale_id AND sa.status = 'live'
+        CROSS JOIN LATERAL (SELECT GREATEST(CASE sa.type WHEN 'percent' THEN v.price * (100 - LEAST(GREATEST(sa.value, 0), 90)) / 100
+                                                         ELSE v.price - sa.value END, 0) AS raw) r
+        WHERE s.variant_id = v.id
+    ) sl ON true
+    CROSS JOIN LATERAL (SELECT COALESCE(sl.aud, v.price) AS eff) x
+),
+vflag AS (
+    SELECT vf.*,
+           ($4::text[] IS NULL OR size = ANY($4)) AS s_ok,
+           ($5::text[] IS NULL OR colour = ANY($5)) AS c_ok,
+           ($6::bool IS NOT TRUE OR in_stock) AS st_ok,
+           ($7::bool IS NOT TRUE OR on_sale) AS sa_ok,
+           (($8::bigint IS NULL OR eff >= $8) AND ($9::bigint IS NULL OR eff <= $9)) AS pr_ok
+    FROM vf
+)";
+
+const SIZE_ORDER: &str = "array_position(ARRAY['XXS','XS','S','M','L','XL','XXL','XXXL'], size),
+    (CASE WHEN size ~ '^[0-9]+' THEN substring(size from '^[0-9]+')::int END), size";
+
+#[derive(Serialize, Deserialize)]
+struct FacetValue {
+    value: String,
+    count: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FacetCollection {
+    slug: String,
+    title: String,
+    count: i64,
+}
+
+#[derive(Serialize)]
+struct Facets {
+    collections: Vec<FacetCollection>,
+    sizes: Vec<FacetValue>,
+    colours: Vec<FacetValue>,
+    price_min: Option<Money>,
+    price_max: Option<Money>,
+    in_stock: i64,
+    on_sale: i64,
+}
+
+#[derive(Serialize)]
+struct ProductList {
+    items: Vec<ProductSummary>,
+    total: i64,
+    page: i64,
+    per_page: i64,
+    facets: Facets,
+}
+
 async fn list_products(
     State(st): State<AppState>,
     MaybeCustomer(c): MaybeCustomer,
     Query(q): Query<ListQ>,
-) -> AppResult<Json<Paged<ProductSummary>>> {
+) -> AppResult<Json<ProductList>> {
     let currency = money::normalize(q.currency.as_deref());
     let per = q.per_page.unwrap_or(24).clamp(1, 100);
-    let page = q.page.unwrap_or(1).max(1);
-
-    let mut qb = QueryBuilder::new(
-        "SELECT p.id, count(*) OVER () AS total FROM products p
-         LEFT JOIN LATERAL (SELECT min(price) AS min_price FROM variants WHERE product_id = p.id) v ON true
-         WHERE p.status = 'active'",
-    );
-    if let Some(coll) = q.collection.as_deref().filter(|s| !s.is_empty()) {
-        qb.push(" AND p.id IN (SELECT cp.product_id FROM collection_products cp JOIN collections c ON c.id = cp.collection_id WHERE c.slug = ")
-            .push_bind(coll.to_string())
-            .push(")");
-    }
-    if q.featured == Some(true) {
-        qb.push(" AND p.featured");
-    }
-    if q.on_sale == Some(true) {
-        qb.push(" AND p.id IN (SELECT v.product_id FROM sale_variant_snapshot s JOIN sales sa ON sa.id = s.sale_id
-                 JOIN variants v ON v.id = s.variant_id WHERE sa.status = 'live')");
-    }
-    // Full-text (GIN on products.search) with trigram fallback for typos.
+    let page = q.page.unwrap_or(1).clamp(1, 1000);
     let term = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|t| t.chars().take(100).collect::<String>());
-    if let Some(term) = &term {
-        qb.push(" AND (p.search @@ websearch_to_tsquery('english', ").push_bind(term.clone())
-            .push(") OR p.title % ").push_bind(term.clone()).push(")");
-    }
-    if let (Some(term), None) = (&term, q.sort.as_deref()) {
-        qb.push(" ORDER BY ts_rank(p.search, websearch_to_tsquery('english', ").push_bind(term.clone())
-            .push(")) DESC, similarity(p.title, ").push_bind(term.clone()).push(") DESC");
-    } else {
-    qb.push(match q.sort.as_deref() {
-        Some("price_asc") => " ORDER BY v.min_price ASC NULLS LAST",
-        Some("price_desc") => " ORDER BY v.min_price DESC NULLS LAST",
-        Some("newest") => " ORDER BY p.created_at DESC",
-        _ => " ORDER BY p.featured DESC, p.sort, p.created_at DESC",
-    });
-    }
-    qb.push(" LIMIT ").push_bind(per).push(" OFFSET ").push_bind((page - 1) * per);
-    let rows: Vec<(Uuid, i64)> = qb.build_query_as().fetch_all(&st.db).await?;
+    let order = sort_sql(q.sort.as_deref(), term.is_some())
+        .ok_or_else(|| AppError::bad("invalid_sort", "sort must be featured, newest, price_asc, price_desc or relevance"))?;
+    let fx = Fx::load(&st.db).await?;
+    let price_min = q.price_min.filter(|v| *v > 0).map(|v| fx.to_aud(v, &currency));
+    let price_max = q.price_max.filter(|v| *v > 0).map(|v| fx.to_aud(v, &currency));
+    let colls = csv(q.collection.as_deref());
+    let sizes = csv(q.size.as_deref());
+    let colours = csv(q.colour.as_deref());
+    let featured = q.featured.filter(|f| *f);
+    let in_stock = q.in_stock.filter(|f| *f);
+    let on_sale = q.on_sale.filter(|f| *f);
+
+    let page_sql = format!(
+        "{LIST_CTE},
+        m AS (SELECT product_id, min(eff) AS min_eff FROM vflag
+              WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY product_id)
+        SELECT p.id, count(*) OVER () FROM m JOIN products p ON p.id = m.product_id
+        ORDER BY {order} LIMIT $10 OFFSET $11"
+    );
+    let facet_sql = format!(
+        "{LIST_CTE}
+        SELECT
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('value', size, 'count', n) ORDER BY {SIZE_ORDER}), '[]')
+             FROM (SELECT size, count(DISTINCT product_id) AS n FROM vflag
+                   WHERE size IS NOT NULL AND coll_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY size) s),
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('value', colour, 'count', n) ORDER BY colour), '[]')
+             FROM (SELECT colour, count(DISTINCT product_id) AS n FROM vflag
+                   WHERE colour IS NOT NULL AND coll_ok AND s_ok AND st_ok AND sa_ok AND pr_ok GROUP BY colour) s),
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('slug', c.slug, 'title', c.title, 'count', COALESCE(n.n, 0)) ORDER BY c.sort, c.title), '[]')
+             FROM collections c
+             LEFT JOIN (SELECT cp.collection_id, count(DISTINCT cp.product_id) AS n
+                        FROM collection_products cp
+                        JOIN (SELECT DISTINCT product_id FROM vflag WHERE s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok) ok
+                          ON ok.product_id = cp.product_id
+                        GROUP BY cp.collection_id) n ON n.collection_id = c.id),
+          (SELECT min(eff) FROM vflag WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok),
+          (SELECT max(eff) FROM vflag WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok),
+          (SELECT count(DISTINCT product_id) FROM vflag WHERE in_stock AND coll_ok AND s_ok AND c_ok AND sa_ok AND pr_ok),
+          (SELECT count(DISTINCT product_id) FROM vflag WHERE on_sale AND coll_ok AND s_ok AND c_ok AND st_ok AND pr_ok)"
+    );
+    let page_q = sqlx::query_as::<_, (Uuid, i64)>(&page_sql)
+        .bind(&colls)
+        .bind(&term)
+        .bind(featured)
+        .bind(&sizes)
+        .bind(&colours)
+        .bind(in_stock)
+        .bind(on_sale)
+        .bind(price_min)
+        .bind(price_max)
+        .bind(per)
+        .bind((page - 1) * per)
+        .fetch_all(&st.db);
+    let facet_q = sqlx::query_as::<_, (Value, Value, Value, Option<i64>, Option<i64>, i64, i64)>(&facet_sql)
+        .bind(&colls)
+        .bind(&term)
+        .bind(featured)
+        .bind(&sizes)
+        .bind(&colours)
+        .bind(in_stock)
+        .bind(on_sale)
+        .bind(price_min)
+        .bind(price_max)
+        .fetch_one(&st.db);
+    let (rows, f) = tokio::try_join!(page_q, facet_q)?;
+
     let total = rows.first().map(|r| r.1).unwrap_or(0);
     let ids: Vec<Uuid> = rows.into_iter().map(|r| r.0).collect();
-
     let org = approved_org(&st.db, c.as_ref()).await?;
     let mut pricing = Pricing::load(&st.db, &currency, org).await?;
     let items = catalog::summaries(&st.db, &mut pricing, &ids).await?;
-    Ok(Json(Paged { items, total }))
+    let facets = Facets {
+        sizes: serde_json::from_value(f.0).unwrap_or_default(),
+        colours: serde_json::from_value(f.1).unwrap_or_default(),
+        collections: serde_json::from_value(f.2).unwrap_or_default(),
+        price_min: f.3.map(|a| Money::new(fx.convert(a, &currency), &currency)),
+        price_max: f.4.map(|a| Money::new(fx.convert(a, &currency), &currency)),
+        in_stock: f.5,
+        on_sale: f.6,
+    };
+    Ok(Json(ProductList { items, total, page, per_page: per, facets }))
+}
+
+/// "You May Also Like": admin-pinned → co-purchased (order_items co-occurrence) → same collection →
+/// featured fill. Excludes the product itself and anything out of stock. One ranking query.
+async fn recommendations(
+    State(st): State<AppState>,
+    MaybeCustomer(c): MaybeCustomer,
+    Path(slug): Path<String>,
+    Query(q): Query<CurrencyQ>,
+) -> AppResult<Json<Vec<ProductSummary>>> {
+    let currency = money::normalize(q.currency.as_deref());
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "WITH me AS (SELECT id, related_product_ids FROM products WHERE slug = $1 AND status = 'active'),
+         pinned AS (SELECT r.id, 0 AS tier, r.ord::bigint AS score
+                    FROM me, unnest(me.related_product_ids) WITH ORDINALITY AS r(id, ord)),
+         co AS (SELECT v2.product_id AS id, 1 AS tier, -count(DISTINCT oi2.order_id) AS score
+                FROM me
+                JOIN variants v1 ON v1.product_id = me.id
+                JOIN order_items oi1 ON oi1.variant_id = v1.id
+                JOIN orders o ON o.id = oi1.order_id AND o.status IN ('paid','invoiced','shipped','delivered','partially_refunded')
+                JOIN order_items oi2 ON oi2.order_id = oi1.order_id
+                JOIN variants v2 ON v2.id = oi2.variant_id
+                WHERE v2.product_id <> me.id
+                GROUP BY v2.product_id),
+         same AS (SELECT cp2.product_id AS id, 2 AS tier, min(cp2.position)::bigint AS score
+                  FROM me
+                  JOIN collection_products cp1 ON cp1.product_id = me.id
+                  JOIN collection_products cp2 ON cp2.collection_id = cp1.collection_id
+                  GROUP BY cp2.product_id),
+         fill AS (SELECT p.id, 3 AS tier, p.sort::bigint AS score FROM products p
+                  WHERE p.status = 'active' ORDER BY p.featured DESC, p.sort LIMIT 12),
+         best AS (SELECT DISTINCT ON (id) id, tier, score
+                  FROM (SELECT * FROM pinned UNION ALL SELECT * FROM co UNION ALL SELECT * FROM same UNION ALL SELECT * FROM fill) c
+                  ORDER BY id, tier, score)
+         SELECT b.id FROM best b
+         JOIN me ON me.id <> b.id
+         JOIN products p ON p.id = b.id AND p.status = 'active'
+         WHERE EXISTS (SELECT 1 FROM variants v WHERE v.product_id = b.id AND v.stock > 0)
+         ORDER BY b.tier, b.score, p.sort, p.id
+         LIMIT 4",
+    )
+    .bind(&slug)
+    .fetch_all(&st.db)
+    .await?;
+    let ids: Vec<Uuid> = rows.into_iter().map(|r| r.0).collect();
+    let org = approved_org(&st.db, c.as_ref()).await?;
+    let mut pricing = Pricing::load(&st.db, &currency, org).await?;
+    Ok(Json(catalog::summaries(&st.db, &mut pricing, &ids).await?))
 }
 
 async fn get_product(

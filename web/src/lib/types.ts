@@ -32,8 +32,45 @@ export type Product = ProductSummary & {
 	variants: Variant[];
 	images: Image[];
 	collections: { slug: string; title: string }[];
+	size_chart?: SizeChart | null;
 	seo: { title: string; description: string; og_image: string | null };
 };
+
+/** `length_columns` = columns converted by the cm/in toggle (default: numeric columns after the first). */
+export type SizeChart = {
+	name?: string | null;
+	unit: 'cm' | 'in';
+	columns: string[];
+	rows: string[][];
+	length_columns?: number[];
+};
+
+export type FacetValue = { value: string; count: number };
+export type Facets = {
+	collections: { slug: string; title: string; count: number }[];
+	sizes: FacetValue[];
+	colours: FacetValue[];
+	price_min: Money | null;
+	price_max: Money | null;
+	in_stock: number;
+	on_sale: number;
+};
+export type ProductQuery = {
+	collection?: string;
+	featured?: boolean;
+	on_sale?: boolean;
+	in_stock?: boolean;
+	q?: string;
+	sort?: string;
+	page?: string;
+	per_page?: string;
+	size?: string;
+	colour?: string;
+	price_min?: string;
+	price_max?: string;
+};
+
+export type ProductList = { items: ProductSummary[]; total: number; page?: number; per_page?: number; facets?: Facets };
 
 export type CollectionRef = { slug: string; title: string; hero: Image | null };
 export type Collection = {

@@ -30,6 +30,8 @@ pub fn router() -> Router<AppState> {
         .route("/products/{id}", get(get_product).put(update_product).delete(delete_product))
         .route("/collections", get(list_collections).post(create_collection))
         .route("/collections/{id}", get(get_collection).put(update_collection).delete(delete_collection))
+        .route("/size-charts", get(list_size_charts).post(create_size_chart))
+        .route("/size-charts/{id}", get(get_size_chart).put(update_size_chart).delete(delete_size_chart))
 }
 
 // ── products ───────────────────────────────────────────────────
@@ -152,6 +154,15 @@ pub struct ProductIn {
     pub collections: Vec<String>,
     /// Nested SEO (admin UI) — overrides flat seo_* fields when present.
     pub seo: Option<SeoIn>,
+    /// Shared chart from `size_charts`.
+    #[serde(default)]
+    pub size_chart_id: Option<Uuid>,
+    /// Per-product chart (wins over `size_chart_id`). Same shape as `size_charts.data`.
+    #[serde(default)]
+    pub size_chart: Option<Value>,
+    /// Admin-pinned "You May Also Like", in order.
+    #[serde(default)]
+    pub related_product_ids: Vec<Uuid>,
 }
 
 fn empty_arr() -> Value {
@@ -213,7 +224,64 @@ fn validate(p: &mut ProductIn) -> AppResult<()> {
         p.og_image = nonempty(seo.og_image);
     }
     p.subtitle = nonempty(p.subtitle.take());
+    p.size_chart = match p.size_chart.take() {
+        Some(v) if !v.is_null() => Some(chart_data(v)?),
+        _ => None,
+    };
+    let mut seen = Vec::new();
+    p.related_product_ids.retain(|id| {
+        let fresh = !seen.contains(id);
+        seen.push(*id);
+        fresh
+    });
+    p.related_product_ids.truncate(12);
     Ok(())
+}
+
+/// Size chart table: `{unit: "cm"|"in", columns: [..], rows: [[..]], length_columns?: [idx]}`.
+/// `length_columns` = columns the storefront converts on the cm/in toggle (default: every
+/// column after the first whose cells are numeric).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartData {
+    pub unit: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_columns: Option<Vec<usize>>,
+    /// Read-only echo from the public shape; ignored.
+    #[serde(default, rename = "name", skip_serializing)]
+    pub _name: Option<IgnoredAny>,
+}
+
+pub fn chart_data(v: Value) -> AppResult<Value> {
+    let bad = |m: &str| AppError::bad("invalid_size_chart", m);
+    let mut c: ChartData = serde_json::from_value(v).map_err(|e| bad(&format!("Size chart: {e}")))?;
+    if c.unit != "cm" && c.unit != "in" {
+        return Err(bad("Unit must be cm or in"));
+    }
+    let trim = |s: &mut String| *s = s.trim().chars().take(40).collect();
+    c.columns.iter_mut().for_each(trim);
+    if c.columns.is_empty() || c.columns.len() > 12 || c.columns.iter().any(String::is_empty) {
+        return Err(bad("1–12 named columns required"));
+    }
+    if c.rows.is_empty() || c.rows.len() > 40 {
+        return Err(bad("1–40 rows required"));
+    }
+    for r in &mut c.rows {
+        if r.len() != c.columns.len() {
+            return Err(bad("Every row needs one cell per column"));
+        }
+        r.iter_mut().for_each(trim);
+    }
+    if let Some(l) = &mut c.length_columns {
+        l.sort_unstable();
+        l.dedup();
+        if l.iter().any(|i| *i >= c.columns.len()) {
+            return Err(bad("length_columns index out of range"));
+        }
+    }
+    Ok(json!(c))
 }
 
 #[derive(Serialize, FromRow)]
@@ -460,6 +528,12 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
             }
         }
     }
+    if let Some(cid) = p.size_chart_id {
+        let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM size_charts WHERE id = $1").bind(cid).fetch_optional(&st.db).await?;
+        if exists.is_none() {
+            return Err(AppError::bad("invalid_size_chart", "Unknown size chart"));
+        }
+    }
     let mut tx = st.db.begin().await?;
     let before = match id {
         Some(id) => Some(load_product(&mut tx, id).await?),
@@ -467,14 +541,15 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
     };
     let (pid,): (Uuid,) = sqlx::query_as(
         "INSERT INTO products (id, slug, title, subtitle, description_json, description_html, specs, status, featured, badges,
-            seo_title, seo_description, og_image, sort)
-         VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            seo_title, seo_description, og_image, sort, size_chart_id, size_chart)
+         VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, subtitle = EXCLUDED.subtitle,
             description_json = CASE WHEN EXCLUDED.description_json IS NULL AND EXCLUDED.description_html = products.description_html
                 THEN products.description_json ELSE EXCLUDED.description_json END,
             description_html = EXCLUDED.description_html, specs = EXCLUDED.specs,
             status = EXCLUDED.status, featured = EXCLUDED.featured, badges = EXCLUDED.badges, seo_title = EXCLUDED.seo_title,
-            seo_description = EXCLUDED.seo_description, og_image = EXCLUDED.og_image, sort = EXCLUDED.sort, updated_at = now()
+            seo_description = EXCLUDED.seo_description, og_image = EXCLUDED.og_image, sort = EXCLUDED.sort,
+            size_chart_id = EXCLUDED.size_chart_id, size_chart = EXCLUDED.size_chart, updated_at = now()
          RETURNING id",
     )
     .bind(id)
@@ -491,7 +566,20 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
     .bind(&p.seo_description)
     .bind(&p.og_image)
     .bind(p.sort)
+    .bind(p.size_chart_id)
+    .bind(&p.size_chart)
     .fetch_one(&mut *tx)
+    .await?;
+    // Pinned related products: keep order, drop self and unknown ids.
+    sqlx::query(
+        "UPDATE products SET related_product_ids = ARRAY(
+             SELECT u.x FROM unnest($2::uuid[]) WITH ORDINALITY AS u(x, ord)
+             JOIN products r ON r.id = u.x WHERE u.x <> $1 ORDER BY u.ord)
+         WHERE id = $1",
+    )
+    .bind(pid)
+    .bind(&p.related_product_ids)
+    .execute(&mut *tx)
     .await?;
     write_nested(&mut tx, pid, &p, &a.email).await?;
     let after = load_product(&mut tx, pid).await?;
@@ -652,6 +740,108 @@ async fn delete_collection(State(st): State<AppState>, a: AdminUser, Path(id): P
     let before = load_collection(&mut tx, id).await?;
     sqlx::query("DELETE FROM collections WHERE id = $1").bind(id).execute(&mut *tx).await?;
     audit::record(&mut tx, &a.ctx(), "collection.delete", "collection", Some(id.to_string()), Some(before), None).await?;
+    tx.commit().await?;
+    Ok(ok())
+}
+
+// ── size charts ────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SizeChartIn {
+    #[serde(default, rename = "id")]
+    _id: Option<IgnoredAny>,
+    #[serde(default, rename = "products")]
+    _products: Option<IgnoredAny>,
+    #[serde(default, rename = "created_at")]
+    _created_at: Option<IgnoredAny>,
+    #[serde(default, rename = "updated_at")]
+    _updated_at: Option<IgnoredAny>,
+    name: String,
+    data: Value,
+}
+
+const CHART_SELECT: &str = "SELECT to_jsonb(sc) || jsonb_build_object('products',
+        (SELECT count(*) FROM products p WHERE p.size_chart_id = sc.id)) FROM size_charts sc";
+
+async fn load_chart(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
+    let (v,): (Value,) = sqlx::query_as(&format!("{CHART_SELECT} WHERE sc.id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(v)
+}
+
+async fn list_size_charts(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
+    a.require(&["editor", "fulfilment"])?;
+    let rows: Vec<(Value,)> = sqlx::query_as(&format!("{CHART_SELECT} ORDER BY lower(sc.name)")).fetch_all(&st.db).await?;
+    Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
+}
+
+async fn get_size_chart(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    a.require(&["editor", "fulfilment"])?;
+    let mut conn = st.db.acquire().await?;
+    Ok(Json(load_chart(&mut conn, id).await?))
+}
+
+async fn upsert_size_chart(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: SizeChartIn) -> AppResult<Value> {
+    a.require(EDIT)?;
+    let name: String = c.name.trim().chars().take(80).collect();
+    if name.is_empty() {
+        return Err(AppError::bad("invalid_size_chart", "Name is required"));
+    }
+    let data = chart_data(c.data)?;
+    let mut tx = st.db.begin().await?;
+    let before = match id {
+        Some(id) => Some(load_chart(&mut tx, id).await?),
+        None => None,
+    };
+    let dup: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM size_charts WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2")
+        .bind(&name)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if dup.is_some() {
+        return Err(AppError::bad("duplicate_name", "A size chart with that name exists"));
+    }
+    let (cid,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO size_charts (id, name, data) VALUES (COALESCE($1, gen_random_uuid()), $2, $3)
+         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, data = EXCLUDED.data, updated_at = now()
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(&data)
+    .fetch_one(&mut *tx)
+    .await?;
+    let after = load_chart(&mut tx, cid).await?;
+    let action = if before.is_some() { "size_chart.update" } else { "size_chart.create" };
+    audit::record(&mut tx, &a.ctx(), action, "size_chart", Some(cid.to_string()), before, Some(after.clone())).await?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+async fn create_size_chart(State(st): State<AppState>, a: AdminUser, Json(c): Json<SizeChartIn>) -> AppResult<Json<Value>> {
+    Ok(Json(upsert_size_chart(&st, &a, None, c).await?))
+}
+
+async fn update_size_chart(
+    State(st): State<AppState>,
+    a: AdminUser,
+    Path(id): Path<Uuid>,
+    Json(c): Json<SizeChartIn>,
+) -> AppResult<Json<Value>> {
+    Ok(Json(upsert_size_chart(&st, &a, Some(id), c).await?))
+}
+
+/// Products using the chart fall back to none (FK `ON DELETE SET NULL`).
+async fn delete_size_chart(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    a.require(EDIT)?;
+    let mut tx = st.db.begin().await?;
+    let before = load_chart(&mut tx, id).await?;
+    sqlx::query("DELETE FROM size_charts WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    audit::record(&mut tx, &a.ctx(), "size_chart.delete", "size_chart", Some(id.to_string()), Some(before), None).await?;
     tx.commit().await?;
     Ok(ok())
 }

@@ -75,6 +75,8 @@ pub struct Product {
     pub variants: Vec<Variant>,
     pub images: Vec<Image>,
     pub collections: Vec<CollectionRef>,
+    /// Resolved size chart: product override, else the shared chart (`{name, unit, columns, rows, length_columns?}`).
+    pub size_chart: Option<Value>,
     pub seo: Seo,
 }
 
@@ -350,6 +352,16 @@ pub async fn products_full(db: &PgPool, pricing: &mut Pricing, ids: &[Uuid]) -> 
     .bind(ids)
     .fetch_all(db)
     .await?;
+    let charts: HashMap<Uuid, Value> = sqlx::query_as::<_, (Uuid, Value)>(
+        "SELECT p.id, COALESCE(p.size_chart, sc.data) || jsonb_build_object('name', CASE WHEN p.size_chart IS NULL THEN sc.name END)
+         FROM products p LEFT JOIN size_charts sc ON sc.id = p.size_chart_id
+         WHERE p.id = ANY($1) AND COALESCE(p.size_chart, sc.data) IS NOT NULL",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
 
     let by_id: HashMap<Uuid, ProductRow> = rows.into_iter().map(|r| (r.id, r)).collect();
     let mut out = Vec::with_capacity(ids.len());
@@ -395,6 +407,7 @@ pub async fn products_full(db: &PgPool, pricing: &mut Pricing, ids: &[Uuid]) -> 
                 .filter(|c| c.0 == *id)
                 .map(|c| CollectionRef { slug: c.1.clone(), title: c.2.clone() })
                 .collect(),
+            size_chart: charts.get(id).cloned(),
         });
     }
     Ok(out)

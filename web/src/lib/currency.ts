@@ -2,6 +2,19 @@ import type { Money } from './types';
 
 export const CURRENCIES = ['AUD', 'NZD', 'JPY', 'SGD', 'HKD', 'KRW', 'EUR', 'USD', 'CAD', 'GBP'] as const;
 export type Currency = (typeof CURRENCIES)[number];
+
+export const CURRENCY_NAMES: Record<Currency, string> = {
+	AUD: 'Australian Dollar',
+	NZD: 'New Zealand Dollar',
+	JPY: 'Japanese Yen',
+	SGD: 'Singapore Dollar',
+	HKD: 'Hong Kong Dollar',
+	KRW: 'South Korean Won',
+	EUR: 'Euro',
+	USD: 'US Dollar',
+	CAD: 'Canadian Dollar',
+	GBP: 'British Pound'
+};
 export const DEFAULT_CURRENCY: Currency = 'AUD';
 
 const ZERO_DECIMAL = new Set(['JPY', 'KRW']);

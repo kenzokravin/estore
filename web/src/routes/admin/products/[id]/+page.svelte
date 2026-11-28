@@ -36,6 +36,9 @@
 		images: Image[];
 		collections: string[];
 		seo: { title: string; description: string; og_image: string | null };
+		size_chart_id: string | null;
+		size_chart?: unknown;
+		related_product_ids: string[];
 	};
 
 	const blank = (): ProductIn => ({
@@ -51,13 +54,26 @@
 		variants: [],
 		images: [],
 		collections: [],
-		seo: { title: '', description: '', og_image: null }
+		seo: { title: '', description: '', og_image: null },
+		size_chart_id: null,
+		size_chart: null,
+		related_product_ids: []
 	});
 
 	const id = $derived(page.params.id ?? 'new');
 	const isNew = $derived(id === 'new');
 	let p = $state<ProductIn | null>(null);
 	let allCollections = $state<{ slug: string; title: string }[]>([]);
+	let charts = $state<{ id: string; name: string }[]>([]);
+	let allProducts = $state<{ id: string; title: string; status: string }[]>([]);
+	let addRelated = $state('');
+	const titleOf = (pid: string) => allProducts.find((x) => x.id === pid)?.title ?? pid.slice(0, 8);
+	function moveRelated(i: number, d: -1 | 1) {
+		const r = p!.related_product_ids;
+		const j = i + d;
+		if (j < 0 || j >= r.length) return;
+		[r[i], r[j]] = [r[j], r[i]];
+	}
 	let err = $state<string | null>(null);
 	let saved = $state<string | null>(null);
 	let saving = $state(false);
@@ -77,13 +93,19 @@
 		} else {
 			load<ProductIn>(`/products/${id}`, data.demo)
 				.then((r) => {
-					p = r;
+					p = { ...r, size_chart_id: r.size_chart_id ?? null, related_product_ids: r.related_product_ids ?? [] };
 					slugTouched = true;
 				})
 				.catch((e) => (err = e.message));
 		}
 		load<{ items: { slug: string; title: string }[] }>('/collections', data.demo)
 			.then((r) => (allCollections = r.items))
+			.catch(() => {});
+		load<{ items: { id: string; name: string }[] }>('/size-charts', data.demo)
+			.then((r) => (charts = r.items))
+			.catch(() => {});
+		load<{ items: { id: string; title: string; status: string }[] }>('/products?per_page=100', data.demo)
+			.then((r) => (allProducts = r.items))
 			.catch(() => {});
 	}
 
@@ -409,6 +431,50 @@
 						<p class="hint">No collections yet.</p>
 					{/each}
 				</section>
+				<section class="a-card">
+					<h2>Size Chart</h2>
+					<select class="input" bind:value={p.size_chart_id} aria-label="Size chart">
+						<option value={null}>None</option>
+						{#each charts as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+					</select>
+					{#if p.size_chart}
+						<p class="hint">This product has its own custom chart, which overrides the shared one.</p>
+						<div><button type="button" class="btn ghost a-btn" onclick={() => (p!.size_chart = null)}>Remove Custom Chart</button></div>
+					{/if}
+					<p class="hint"><a href="/admin/size-charts">Manage Size Charts</a></p>
+				</section>
+				<section class="a-card">
+					<h2>You May Also Like</h2>
+					<p class="hint">Pinned first, in this order. Remaining slots fill from co-purchases, then the same collection. Out-of-stock picks are skipped.</p>
+					{#if p.related_product_ids.length}
+						<ol class="rel">
+							{#each p.related_product_ids as rid, i (rid)}
+								<li>
+									<span>{titleOf(rid)}</span>
+									<span class="relctl">
+										<button type="button" onclick={() => moveRelated(i, -1)} aria-label="Move up">↑</button>
+										<button type="button" onclick={() => moveRelated(i, 1)} aria-label="Move down">↓</button>
+										<button type="button" onclick={() => p!.related_product_ids.splice(i, 1)} aria-label="Remove {titleOf(rid)}">✕</button>
+									</span>
+								</li>
+							{/each}
+						</ol>
+					{/if}
+					<select
+						class="input"
+						bind:value={addRelated}
+						aria-label="Add related product"
+						onchange={() => {
+							if (addRelated && !p!.related_product_ids.includes(addRelated)) p!.related_product_ids.push(addRelated);
+							addRelated = '';
+						}}
+					>
+						<option value="">+ Add Product…</option>
+						{#each allProducts.filter((x) => x.id !== id && !p!.related_product_ids.includes(x.id)) as x (x.id)}
+							<option value={x.id}>{x.title}{x.status !== 'active' ? ` (${x.status})` : ''}</option>
+						{/each}
+					</select>
+				</section>
 				<SeoFields bind:seo={p.seo} fallbackTitle={p.title} />
 				{#if !isNew}<History entityType="product" entityId={id} demo={data.demo} />{/if}
 			</div>
@@ -544,6 +610,37 @@
 		gap: 12px;
 		align-items: flex-end;
 		flex-wrap: wrap;
+	}
+	.rel {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 4px;
+		counter-reset: rel;
+	}
+	.rel li {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 0;
+		border-bottom: 1px solid var(--grey-3);
+		font-size: 13px;
+	}
+	.relctl {
+		display: flex;
+		gap: 2px;
+	}
+	.relctl button {
+		width: 26px;
+		height: 26px;
+		border: 1px solid var(--grey-3);
+		background: var(--white);
+		cursor: pointer;
+	}
+	.hint a {
+		text-decoration: underline;
 	}
 	.adj .grow {
 		flex: 1;

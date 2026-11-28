@@ -62,3 +62,25 @@ Profile: orders, LTV, channel, RFM segment, newsletter, logins, refunds. RFM: qu
 | 27 | Storefront | While any sale is live: nav gains a **"SALE" tab in accent `#FF4F1F`** (first item, links `/sale`, hidden when none live; header reads `/api/sales/active` → `{ live: bool, banner_text }`). Strike-through compare-at, orange SALE tag, optional site banner, auto `/sale` page, agent catalog reflects sale price immediately. Templates (e.g. "Black Friday 20% Everything"). Per-sale report: revenue, units, margin, uplift vs prior 4 weeks |
 
 Tables: `sales` (name, status draft|scheduled|live|ended, type, value, starts_at, ends_at, block_codes, banner_text, template bool), `sale_targets` (sale_id, target_type all|collection|product|variant, target_id), `sale_variant_snapshot` (sale_id, variant_id, price_before, sale_price, cost_at_live, flag) frozen at go-live for reporting. Effective price resolved in `money.rs`: min(base/override, active sale, operator contract).
+
+## Data section (`/admin/data`) — queued 2026-11-28
+
+| # | Topic | Decision |
+|---|---|---|
+| 28 | Data | Roles owner + finance. Metrics: orders, revenue (gross, net ex-GST), gross profit, contribution, net profit, AOV, units, new vs returning customers, refunds. Period presets: Today, 7D, 30D, 90D, MTD, QTD, FY (AU Jul–Jun), YTD, 12M, All Time, Custom. Granularity auto (hour/day/week/month) + manual override. Compare to previous period / same period last year (dashed line). Split by channel / collection / product / customer type (retail, operator, agentic). Chart: line/area/bar toggle, multi-metric overlay (max 2 y-axes), hover crosshair tooltip, legend toggles, keyboard accessible, data-table fallback, CSV + PNG export. Totals strip with Δ vs compare. Controls reflected in URL. Timezone Australia/Sydney |
+| 29 | Data API | `GET /api/admin/data/timeseries?metrics=orders,revenue_net&from&to&grain=day&compare=prev|yoy&split=channel` → `{ grain, series:[{metric, split?, points:[{t, v}]}], compare?, totals }`. SQL via `date_trunc` in `AT TIME ZONE 'Australia/Sydney'` + `generate_series` gap fill; profit metrics from ledger. Rollup table `finance_daily` if range > 90d (rule 4). Max 2 years per request at day grain |
+
+## Affiliate socials — queued
+
+| # | Topic | Decision |
+|---|---|---|
+| 30 | Socials | Affiliates have `socials` jsonb: instagram, tiktok, youtube, facebook, x, website (+ follower counts optional). Captured on `/affiliates` apply form (at least one required), editable in admin and by affiliate in their dashboard. URLs validated (https, platform host allowlist, handle normalised e.g. `@reefjack` → `https://instagram.com/reefjack`), rendered `rel="noopener noreferrer nofollow" target="_blank"`. Admin affiliate profile shows icon links + list column icons |
+
+## Dashboard To-Do (`/admin` dashboard panel) — queued
+
+| # | Topic | Decision |
+|---|---|---|
+| 31 | To-Do | Auto-generated action list on the dashboard. Each item: urgency (Critical / High / Normal / Low), title, detail, date of issue, link to the fix. Sorted urgency → oldest issue first. Role-filtered (finance-only items superadmin only). Badge count in sidebar Dashboard item |
+| 32 | Sources | **Critical**: dispute evidence due ≤ 3 days; order flagged (amount/discount mismatch, Radar high risk); webhook processing failures; invoice stuck (`pending_invoice` > 1h); live sale with LOSS items. **High**: refund/return requests awaiting approval; paid orders unshipped > 2 business days; out-of-stock variants on active products; ACP session released after crash. **Normal**: low stock (≤ threshold); operator + affiliate applications pending; contact messages unanswered > 24h (incl. international order enquiries); PO past expected date; sale ending in 24h; affiliate fraud flags. **Low**: dead stock > 90d; payouts not reconciled; draft posts scheduled-without-publish; affiliate commissions payable |
+| 33 | Clearing | Items **auto-resolve** when the underlying condition clears (refund processed, stock received, etc.). Manual actions: **Done** (dismiss), **Snooze** (1 day / 1 week). A dismissed item reappears only if its condition **worsens** (fingerprint = source + entity + severity; e.g. low → out of stock) or a new instance appears. Dismiss/snooze audited. "Show cleared" toggle. Table `todo_dismissals (fingerprint, admin_id, action, until, at)`; items computed live by one UNION query per role (cached 30s), no stored item rows |
+| 34 | API | `GET /api/admin/todo` → `{ items:[{fingerprint, urgency, source, title, detail, issued_at, href, entity_type, entity_id}], counts:{critical,high,normal,low} }`; `POST /api/admin/todo/:fingerprint/dismiss`, `/snooze {days}`, `DELETE .../dismiss` (restore) |

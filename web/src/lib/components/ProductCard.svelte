@@ -63,9 +63,7 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		transition:
-			opacity var(--dur) var(--ease),
-			transform var(--dur-slow) var(--ease);
+		transition: opacity var(--dur) var(--ease);
 	}
 	.hover {
 		opacity: 0;
@@ -76,9 +74,6 @@
 		}
 		.card:hover .hover {
 			opacity: 1;
-		}
-		.card:hover .media img {
-			transform: scale(1.02);
 		}
 	}
 	.tags {

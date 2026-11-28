@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::settings;
+use crate::{audit, settings};
 
 /// Settings + FX fallbacks so a fresh deploy works before the first FX refresh.
 pub async fn defaults(db: &PgPool) -> anyhow::Result<()> {
@@ -32,6 +32,65 @@ struct Img(&'static str, &'static str, i32, i32);
 const P1: Img = Img("/placeholders/placeholder1.jpg", "Two people relaxing on the deck of a yacht in white and striped shirts", 800, 533);
 const P2: Img = Img("/placeholders/placeholder2.jpg", "Man standing at the bow of a sailboat in a chambray shirt and printed boardshorts", 800, 600);
 const P3: Img = Img("/placeholders/placeholder3.jpg", "Angler with arms outstretched on a boat in a long-sleeve fishing shirt", 3008, 2008);
+// Crops of the three placeholders so every demo product has a 5-image gallery.
+const P1A: Img = Img("/placeholders/placeholder1-a.jpg", "Man seated on a yacht deck in a white polo and stone chinos", 426, 533);
+const P1B: Img = Img("/placeholders/placeholder1-b.jpg", "Woman on a yacht deck in a blue striped shirt dress and sunglasses", 426, 533);
+const P1C: Img = Img("/placeholders/placeholder1-c.jpg", "Close-up of a white piqué polo collar and embroidered chest mark", 288, 360);
+const P2A: Img = Img("/placeholders/placeholder2-a.jpg", "Man at the bow under sail in a chambray shirt and printed boardshorts", 480, 600);
+const P2B: Img = Img("/placeholders/placeholder2-b.jpg", "Close-up of navy and white printed boardshorts", 240, 300);
+const P3A: Img = Img("/placeholders/placeholder3-a.jpg", "Back view of an angler in a long-sleeve fishing shirt looking over calm water", 1200, 1500);
+const P3B: Img = Img("/placeholders/placeholder3-b.jpg", "Close-up of the printed back panel of a long-sleeve fishing shirt", 792, 990);
+
+/// Demo size charts: (name, data). Shared by the full seed and `upgrade`.
+fn size_charts() -> Vec<(&'static str, Value)> {
+    vec![
+        ("Men's Tops", json!({"unit": "cm", "columns": ["Size", "Chest", "Length", "Sleeve"], "length_columns": [1, 2, 3], "rows": [
+            ["S", "96–101", "71", "84"], ["M", "101–106", "73", "86"], ["L", "106–112", "75", "88"],
+            ["XL", "112–118", "77", "90"], ["XXL", "118–124", "79", "92"]]})),
+        ("Boardshorts", json!({"unit": "cm", "columns": ["Size", "Waist", "Hip", "Outseam"], "length_columns": [1, 2, 3], "rows": [
+            ["30", "76", "96", "46"], ["32", "81", "101", "46"], ["34", "86", "106", "46"],
+            ["36", "91", "111", "46"], ["38", "96", "116", "46"]]})),
+        ("Dry Bags", json!({"unit": "cm", "columns": ["Volume", "Height (Rolled)", "Diameter", "Weight"], "length_columns": [1, 2], "rows": [
+            ["20L", "50", "25", "380 g"], ["40L", "62", "32", "520 g"]]})),
+    ]
+}
+
+const TERMS_TITLE: &str = "Terms & Conditions";
+const OLD_TERMS: &str = "<p>Placeholder terms — replace before launch.</p>";
+const TERMS: &str = "<p><strong>Placeholder — these terms are a starting template and must be reviewed by a qualified Australian lawyer before launch.</strong></p>\
+<p>These terms apply when you use southstar.com.au or buy from Southstar (ABN to be confirmed). By placing an order you agree to them.</p>\
+<h2>Australian Consumer Law</h2><p>Our goods come with guarantees that cannot be excluded under the Australian Consumer Law. You are entitled to a replacement or refund for a major failure and compensation for any other reasonably foreseeable loss or damage. You are also entitled to have the goods repaired or replaced if the goods fail to be of acceptable quality and the failure does not amount to a major failure. Nothing in these terms limits those rights.</p>\
+<h2>Orders And Pricing</h2><p>All prices are in Australian dollars and include GST unless shown otherwise. Prices shown in other currencies are indicative; you are charged in the currency shown at checkout. An order is accepted when we send a confirmation email. We may cancel an order affected by an obvious pricing error or suspected fraud and will refund you in full.</p>\
+<h2>Payment</h2><p>Payments are processed by Stripe. We never see or store your full card details. Buy-now-pay-later options are subject to the provider's own terms.</p>\
+<h2>Shipping</h2><p>We currently ship within Australia only. Delivery times are estimates. Risk passes to you on delivery. See our <a href=\"/legal/shipping\">Shipping</a> page for rates.</p>\
+<h2>Change-Of-Mind Returns</h2><p>In addition to your rights under the Australian Consumer Law, we accept change-of-mind returns of unworn items with tags within 30 days of delivery. See <a href=\"/legal/returns\">Returns</a>.</p>\
+<h2>Discount Codes</h2><p>One code per order. Codes have no cash value, can't be combined, and may be withdrawn at any time.</p>\
+<h2>Commercial Accounts</h2><p>Operator accounts, contract pricing and invoice terms are governed by the separate agreement provided on approval.</p>\
+<h2>Intellectual Property</h2><p>All content on this site, including the Southstar name, star mark, photography and copy, belongs to Southstar or its licensors.</p>\
+<h2>Liability</h2><p>To the extent permitted by law, and subject to your Australian Consumer Law rights, our liability for goods not of a kind ordinarily acquired for personal, domestic or household use is limited to replacing or repairing the goods or paying the cost of doing so.</p>\
+<h2>Privacy</h2><p>We handle personal information under our <a href=\"/legal/privacy\">Privacy Policy</a> and the Privacy Act 1988 (Cth).</p>\
+<h2>Governing Law</h2><p>These terms are governed by the laws of Victoria, Australia. Contact us at hello@southstar.com.au with any questions.</p>";
+
+/// Five images per demo product.
+fn demo_images(slug: &str) -> Vec<Img> {
+    match slug {
+        "tidewater-polo" => vec![P1, P1A, P1C, P1B, P2A],
+        "reefline-sun-shirt" => vec![P3, P3A, P3B, P2, P2A],
+        "offshore-fishing-shirt" => vec![P3A, P3, P3B, P1, P2A],
+        "breakwater-boardshorts" => vec![P2, P2A, P2B, P1, P3A],
+        "harbour-stripe-shirt" => vec![P1B, P1, P1A, P1C, P2],
+        _ => vec![P2A, P3, P1, P2B, P3B],
+    }
+}
+
+fn demo_chart(slug: &str) -> Option<&'static str> {
+    match slug {
+        "breakwater-boardshorts" => Some("Boardshorts"),
+        "drift-dry-bag" => Some("Dry Bags"),
+        "tidewater-polo" | "reefline-sun-shirt" | "offshore-fishing-shirt" | "harbour-stripe-shirt" => Some("Men's Tops"),
+        _ => None,
+    }
+}
 
 struct SeedProduct {
     slug: &'static str,
@@ -46,6 +105,7 @@ struct SeedProduct {
     options: Vec<(&'static str, Vec<&'static str>)>,
     /// Per-first-option price overrides (e.g. dry bag 40L costs more).
     price_by_first: Option<Vec<i64>>,
+    #[allow(dead_code)] // superseded by demo_images (5 per product)
     images: Vec<Img>,
     collections: &'static [&'static str],
 }
@@ -130,11 +190,101 @@ fn products() -> Vec<SeedProduct> {
 
 pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
     let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM products").fetch_one(db).await?;
-    if count > 0 {
-        return Ok(());
+    if count == 0 {
+        seed_all(db).await?;
     }
+    upgrade(db).await
+}
+
+/// Idempotent demo top-up for databases seeded before migration 0005 (SEED=1 only, so dev/demo).
+/// Admin-safe: only touches seeded slugs whose data is still untouched demo data —
+/// galleries made only of `/placeholders/*` with < 5 images, products with no chart, and the
+/// original one-line terms placeholder. Each change is audited as `system`.
+async fn upgrade(db: &PgPool) -> anyhow::Result<()> {
+    let mut tx = db.begin().await?;
+    let mut changed: Vec<String> = Vec::new();
+    for (name, data) in size_charts() {
+        let r = sqlx::query("INSERT INTO size_charts (name, data) VALUES ($1,$2) ON CONFLICT ((lower(name))) DO NOTHING")
+            .bind(name)
+            .bind(&data)
+            .execute(&mut *tx)
+            .await?;
+        if r.rows_affected() > 0 {
+            changed.push(format!("size_chart:{name}"));
+        }
+    }
+    for p in products() {
+        if let Some(chart) = demo_chart(p.slug) {
+            let r = sqlx::query(
+                "UPDATE products SET size_chart_id = (SELECT id FROM size_charts WHERE lower(name) = lower($2))
+                 WHERE slug = $1 AND size_chart_id IS NULL AND size_chart IS NULL",
+            )
+            .bind(p.slug)
+            .bind(chart)
+            .execute(&mut *tx)
+            .await?;
+            if r.rows_affected() > 0 {
+                changed.push(format!("chart:{}", p.slug));
+            }
+        }
+        let pid: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT p.id FROM products p WHERE p.slug = $1
+               AND (SELECT count(*) FROM product_images i WHERE i.product_id = p.id) < 5
+               AND NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id = p.id AND i.url NOT LIKE '/placeholders/%')",
+        )
+        .bind(p.slug)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((pid,)) = pid {
+            sqlx::query("DELETE FROM product_images WHERE product_id = $1").bind(pid).execute(&mut *tx).await?;
+            insert_images(&mut tx, pid, &demo_images(p.slug)).await?;
+            changed.push(format!("images:{}", p.slug));
+        }
+    }
+    let r = sqlx::query("UPDATE pages SET title = $1, body_html = $2, updated_at = now() WHERE slug = 'terms' AND body_html = $3")
+        .bind(TERMS_TITLE)
+        .bind(TERMS)
+        .bind(OLD_TERMS)
+        .execute(&mut *tx)
+        .await?;
+    if r.rows_affected() > 0 {
+        changed.push("page:terms".into());
+    }
+    if !changed.is_empty() {
+        tracing::info!(?changed, "demo data upgraded");
+        audit::record(&mut tx, &audit::AuditCtx::system(), "seed.upgrade", "system", None, None, Some(json!({ "changed": changed }))).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn insert_images(tx: &mut sqlx::PgConnection, pid: Uuid, imgs: &[Img]) -> anyhow::Result<()> {
+    for (i, im) in imgs.iter().enumerate() {
+        sqlx::query("INSERT INTO product_images (product_id, url, alt, width, height, position) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(pid)
+            .bind(im.0)
+            .bind(im.1)
+            .bind(im.2)
+            .bind(im.3)
+            .bind(i as i32)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn seed_all(db: &PgPool) -> anyhow::Result<()> {
     tracing::info!("seeding demo catalogue");
     let mut tx = db.begin().await?;
+    let mut chart_ids = std::collections::HashMap::new();
+    for (name, data) in size_charts() {
+        let (id,): (Uuid,) = sqlx::query_as("INSERT INTO size_charts (name, data) VALUES ($1,$2) RETURNING id")
+            .bind(name)
+            .bind(&data)
+            .fetch_one(&mut *tx)
+            .await?;
+        chart_ids.insert(name, id);
+    }
 
     let mut coll_ids = std::collections::HashMap::new();
     for (i, (slug, title, desc, img)) in [
@@ -158,8 +308,8 @@ pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
 
     for (pi, p) in products().into_iter().enumerate() {
         let (pid,): (Uuid,) = sqlx::query_as(
-            "INSERT INTO products (slug, title, subtitle, description_html, specs, status, featured, badges, sort)
-             VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8) RETURNING id",
+            "INSERT INTO products (slug, title, subtitle, description_html, specs, status, featured, badges, sort, size_chart_id)
+             VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9) RETURNING id",
         )
         .bind(p.slug)
         .bind(p.title)
@@ -169,6 +319,7 @@ pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
         .bind(p.featured)
         .bind(p.badges.iter().map(|s| s.to_string()).collect::<Vec<_>>())
         .bind(pi as i32)
+        .bind(demo_chart(p.slug).and_then(|c| chart_ids.get(c).copied()))
         .fetch_one(&mut *tx)
         .await?;
         for (i, (name, vals)) in p.options.iter().enumerate() {
@@ -209,17 +360,7 @@ pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
                 pos += 1;
             }
         }
-        for (i, im) in p.images.iter().enumerate() {
-            sqlx::query("INSERT INTO product_images (product_id, url, alt, width, height, position) VALUES ($1,$2,$3,$4,$5,$6)")
-                .bind(pid)
-                .bind(im.0)
-                .bind(im.1)
-                .bind(im.2)
-                .bind(im.3)
-                .bind(i as i32)
-                .execute(&mut *tx)
-                .await?;
-        }
+        insert_images(&mut tx, pid, &demo_images(p.slug)).await?;
         for c in p.collections {
             sqlx::query("INSERT INTO collection_products (collection_id, product_id, position) VALUES ($1,$2,$3)")
                 .bind(coll_ids[c])
@@ -291,7 +432,7 @@ pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
         ("shipping", "Shipping", "<p>We ship Australia-wide with Australia Post. Standard (2–7 business days) is $9.95, free on orders over $150. Express (1–3 business days) is $14.95.</p><p>International shipping is coming — contact us for international orders.</p>"),
         ("returns", "Returns", "<p>Returns are accepted within 30 days of purchase for unworn items with tags. Request a return from your account; once approved and received we refund to your original payment method.</p>"),
         ("privacy", "Privacy Policy", "<p>Placeholder privacy policy — replace before launch.</p>"),
-        ("terms", "Terms Of Service", "<p>Placeholder terms — replace before launch.</p>"),
+        ("terms", TERMS_TITLE, TERMS),
         ("faq", "FAQ", "<h2>Do You Ship Overseas?</h2><p>Not yet. Contact us for international orders.</p><h2>Can I Use Two Codes?</h2><p>One code per order.</p>"),
     ] {
         sqlx::query("INSERT INTO pages (slug, title, body_html) VALUES ($1,$2,$3)").bind(slug).bind(title).bind(body).execute(&mut *tx).await?;

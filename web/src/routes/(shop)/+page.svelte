@@ -191,14 +191,6 @@
 	.tile.wide {
 		height: clamp(420px, 44vw, 760px);
 	}
-	.tile .cover {
-		transition: transform var(--dur-slow) var(--ease);
-	}
-	@media (hover: hover) {
-		.tile:hover .cover {
-			transform: scale(1.03);
-		}
-	}
 	.cap {
 		position: absolute;
 		left: clamp(20px, 3vw, 40px);

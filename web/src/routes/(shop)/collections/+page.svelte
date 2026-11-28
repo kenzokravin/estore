@@ -44,10 +44,6 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		transition: transform var(--dur-slow) var(--ease);
-	}
-	.col:hover img {
-		transform: scale(1.02);
 	}
 	.meta {
 		display: flex;

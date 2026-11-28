@@ -10,6 +10,8 @@ import type {
 	PostSummary,
 	Product,
 	ProductSummary,
+	ProductList,
+	ProductQuery,
 	PublicSettings,
 	ActiveSale
 } from '$lib/types';
@@ -54,13 +56,23 @@ export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
 	}
 
 	return {
-		products: (p: { collection?: string; featured?: boolean; on_sale?: boolean; q?: string; sort?: string; page?: string } = {}) => {
-			const params = { ...p, featured: p.featured ? 'true' : undefined, on_sale: p.on_sale ? 'true' : undefined };
-			return withFallback<List<ProductSummary>>(
+		products: (p: ProductQuery = {}) => {
+			const params: Record<string, string | undefined> = {
+				...p,
+				featured: p.featured ? 'true' : undefined,
+				on_sale: p.on_sale ? 'true' : undefined,
+				in_stock: p.in_stock ? 'true' : undefined
+			};
+			return withFallback<ProductList>(
 				() => get('/api/products', params),
 				() => fallback.products(cur, new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]))
 			).then((r) => r ?? { items: [], total: 0 });
 		},
+		recommendations: (slug: string) =>
+			withFallback<ProductSummary[]>(
+				() => get(`/api/products/${encodeURIComponent(slug)}/recommendations`),
+				() => fallback.products(cur, new URLSearchParams()).items.filter((p) => p.slug !== slug).slice(0, 4)
+			).then((r) => r ?? []),
 		product: (slug: string) => withFallback<Product>(() => get(`/api/products/${encodeURIComponent(slug)}`), () => fallback.product(slug, cur)),
 		collections: () =>
 			withFallback<{ items: CollectionRef[] }>(() => get('/api/collections'), () => fallback.collections()).then((r) => r ?? { items: [] }),

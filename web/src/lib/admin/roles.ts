@@ -18,6 +18,7 @@ export const NAV: { group: string; items: { href: string; label: string; roles: 
 		items: [
 			{ href: '/admin/products', label: 'Products', roles: ['owner', 'editor'] },
 			{ href: '/admin/collections', label: 'Collections', roles: ['owner', 'editor'] },
+			{ href: '/admin/size-charts', label: 'Size Charts', roles: ['owner', 'editor'] },
 			{ href: '/admin/inventory', label: 'Inventory', roles: ['owner', 'finance', 'fulfilment'] }
 		]
 	},

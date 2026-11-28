@@ -37,8 +37,8 @@
 				['Journal', '/journal'],
 				['Commercial Accounts', '/operators'],
 				['Affiliates', '/affiliates'],
-				['Privacy', '/legal/privacy'],
-				['Terms', '/legal/terms']
+				['Privacy Policy', '/legal/privacy'],
+				['Terms & Conditions', '/legal/terms']
 			]
 		}
 	] as const;
@@ -94,7 +94,13 @@
 			<span class="star" aria-hidden="true"><Star /></span>
 			<span>© {new Date().getFullYear()} Southstar</span>
 			<span>ABN {settings.abn}</span>
-			<CurrencySwitcher value={currency} id="cur-ft" />
+			<nav class="legal-links" aria-label="Legal">
+				<a href="/legal/terms">Terms &amp; Conditions</a>
+				<a href="/legal/privacy">Privacy Policy</a>
+				<a href="/legal/shipping">Shipping</a>
+				<a href="/legal/returns">Returns</a>
+			</nav>
+			<span class="ft-cur"><CurrencySwitcher value={currency} id="cur-ft" placement="up" align="end" /></span>
 		</div>
 	</div>
 </footer>
@@ -204,7 +210,30 @@
 		text-transform: uppercase;
 		color: var(--grey-2);
 	}
+	.legal-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 18px;
+	}
+	.legal-links a {
+		transition: color var(--dur-fast) var(--ease);
+	}
+	.legal-links a:hover {
+		color: var(--ink);
+	}
+	.ft-cur {
+		margin-left: auto;
+		color: var(--ink);
+	}
 	@media (max-width: 900px) {
+		.ft-cur {
+			margin-left: 0;
+		}
+		/* Trigger sits at the left on small screens: open the list rightwards. */
+		.ft-cur :global(.list) {
+			right: auto;
+			left: 0;
+		}
 		.top {
 			grid-template-columns: 1fr;
 		}

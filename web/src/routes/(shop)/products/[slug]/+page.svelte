@@ -1,9 +1,14 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import Seo from '$lib/components/Seo.svelte';
 	import Price from '$lib/components/Price.svelte';
-	import SpecTable from '$lib/components/SpecTable.svelte';
 	import ProductGrid from '$lib/components/ProductGrid.svelte';
+	import Gallery from '$lib/components/Gallery.svelte';
+	import Modal from '$lib/components/Modal.svelte';
+	import SizeChart from '$lib/components/SizeChart.svelte';
+	import ProductTabs from '$lib/components/ProductTabs.svelte';
 	import { cart } from '$lib/cart.svelte';
+	import { swatch, isLight, isColourOption } from '$lib/colours';
 	import { SITE, abs } from '$lib/site';
 
 	let { data } = $props();
@@ -12,24 +17,41 @@
 	let selected = $state<Record<string, string>>({});
 	let adding = $state(false);
 	let addError = $state<string | null>(null);
+	let slide = $state(0);
+	let lightbox = $state(false);
+	let chartOpen = $state(false);
 
-	// Reset selection when navigating between products; preselect single-value options.
+	// Reset when navigating between products; preselect single-value options.
 	$effect.pre(() => {
 		const init: Record<string, string> = {};
 		for (const o of p.options) if (o.values.length === 1) init[o.name] = o.values[0];
 		selected = init;
 		addError = null;
+		slide = 0;
 	});
 
 	const complete = $derived(p.options.every((o) => selected[o.name]));
 	const variant = $derived(
-		complete ? p.variants.find((v) => p.options.every((o) => v.options[o.name] === selected[o.name])) ?? null : null
+		complete ? (p.variants.find((v) => p.options.every((o) => v.options[o.name] === selected[o.name])) ?? null) : null
 	);
 	const shown = $derived(variant ?? p.variants[0]);
+	// The size-like option (first non-colour) carries the Size Chart link.
+	const sizeOption = $derived(p.options.find((o) => !isColourOption(o.name))?.name ?? null);
+	// Whole units: the threshold is AUD, so other currencies show a rounded equivalent.
+	const freeShipping = $derived.by(() => {
+		const m = page.data.settings?.free_shipping_threshold;
+		if (!m) return '$150';
+		const minor = m.currency === 'JPY' || m.currency === 'KRW' ? 1 : 100;
+		return m.formatted.replace(/[\d,.]+/, Math.round(m.amount / minor).toLocaleString('en-AU'));
+	});
 
+	/** In stock given the other current selections. */
 	function available(name: string, value: string) {
 		return p.variants.some(
-			(v) => v.in_stock && v.options[name] === value && p.options.every((o) => o.name === name || !selected[o.name] || v.options[o.name] === selected[o.name])
+			(v) =>
+				v.in_stock &&
+				v.options[name] === value &&
+				p.options.every((o) => o.name === name || !selected[o.name] || v.options[o.name] === selected[o.name])
 		);
 	}
 
@@ -95,26 +117,15 @@
 <div class="pdp wrap">
 	<nav class="crumbs label" aria-label="Breadcrumb">
 		<a href="/shop">Shop</a>
-		{#if p.collections[0]}<span>/</span><a href="/collections/{p.collections[0].slug}">{p.collections[0].title}</a>{/if}
-		<span>/</span><span aria-current="page">{p.title}</span>
+		{#if p.collections[0]}<span aria-hidden="true">/</span><a href="/collections/{p.collections[0].slug}">{p.collections[0].title}</a>{/if}
+		<span aria-hidden="true">/</span><span aria-current="page">{p.title}</span>
 	</nav>
 
 	<div class="layout">
-		<div class="gallery" aria-label="Product images">
-			{#each p.images as img, i (img.url + i)}
-				<figure>
-					<img
-						src={img.url}
-						srcset={img.srcset ?? undefined}
-						sizes="(min-width: 1024px) 58vw, 100vw"
-						alt={img.alt}
-						width={img.width}
-						height={img.height}
-						loading={i === 0 ? 'eager' : 'lazy'}
-						fetchpriority={i === 0 ? 'high' : undefined}
-					/>
-				</figure>
-			{/each}
+		<div class="media">
+			{#if p.images.length}
+				<Gallery images={p.images} title={p.title} bind:index={slide} onopen={() => (lightbox = true)} />
+			{/if}
 		</div>
 
 		<aside class="info">
@@ -126,99 +137,97 @@
 				<Price price={shown.price} compare={shown.compare_at} size="lg" />
 
 				{#each p.options as o (o.name)}
-					<fieldset class="opt">
-						<legend class="label">{o.name}{#if selected[o.name]}: <span class="cur">{selected[o.name]}</span>{/if}</legend>
-						<div class="vals">
-							{#each o.values as v (v)}
-								<label class:on={selected[o.name] === v} class:oos={!available(o.name, v)}>
-									<input type="radio" name={o.name} value={v} bind:group={selected[o.name]} />
-									<span>{v}</span>
-								</label>
-							{/each}
-						</div>
-					</fieldset>
+					{@const colour = isColourOption(o.name)}
+					{#if colour && o.values.length === 1}
+						<p class="label single">{o.name}: <span class="cur">{o.values[0]}</span></p>
+					{:else}
+						<fieldset class="opt" class:colour>
+							<div class="legend-row">
+								<legend class="label">{o.name}{#if selected[o.name]}: <span class="cur">{selected[o.name]}</span>{/if}</legend>
+								{#if p.size_chart && o.name === sizeOption}
+									<button type="button" class="chart-link" aria-haspopup="dialog" onclick={() => (chartOpen = true)}>Size Chart</button>
+								{/if}
+							</div>
+							<div class="vals">
+								{#each o.values as v (v)}
+									{@const ok = available(o.name, v)}
+									{#if colour}
+										<label class="sw" class:on={selected[o.name] === v} class:oos={!ok} title={ok ? v : `${v} — sold out in this size`}>
+											<input type="radio" name={o.name} value={v} bind:group={selected[o.name]} aria-label={ok ? v : `${v}, sold out in selected size`} />
+											<span class="chip" class:light={isLight(v)} style:background={swatch(v)}></span>
+										</label>
+									{:else}
+										<label class="size" class:on={selected[o.name] === v} class:oos={!ok}>
+											<input type="radio" name={o.name} value={v} bind:group={selected[o.name]} disabled={!ok} aria-label={ok ? v : `${v}, sold out`} />
+											<span>{v}</span>
+										</label>
+									{/if}
+								{/each}
+							</div>
+						</fieldset>
+					{/if}
 				{/each}
 
-				<button class="btn block add" onclick={add} disabled={!variant || !variant.in_stock || adding}>
-					{#if !complete}Select {p.options.find((o) => !selected[o.name])?.name}
-					{:else if variant && !variant.in_stock}Sold Out
-					{:else if adding}Adding…
-					{:else}Add To Cart · {shown.price.formatted}{/if}
-				</button>
-				{#if addError}<p class="notice err" role="alert">{addError}</p>{/if}
+				<div class="buy">
+					<button class="btn block add" onclick={add} disabled={!variant || !variant.in_stock || adding}>
+						{#if !complete}Select {p.options.find((o) => !selected[o.name])?.name}
+						{:else if variant && !variant.in_stock}Sold Out
+						{:else if adding}Adding…
+						{:else}Add To Cart · {shown.price.formatted}{/if}
+					</button>
+					{#if variant?.in_stock && variant.stock <= 3}<p class="low label" role="status">Only {variant.stock} Left</p>{/if}
+					{#if addError}<p class="notice err" role="alert">{addError}</p>{/if}
+				</div>
 
 				<ul class="usp label">
-					<li>Free AU shipping over $150</li>
+					<li>Free AU shipping over {freeShipping}</li>
 					<li>30-day returns</li>
 					<li>Afterpay available</li>
 				</ul>
 
 				{#if variant}<p class="sku label">SKU {variant.sku}</p>{/if}
-
-				<details open>
-					<summary>Description</summary>
-					<div class="prose desc">{@html p.description_html}</div>
-				</details>
-				{#if p.specs.length}
-					<details open>
-						<summary>Specifications</summary>
-						<SpecTable specs={p.specs} />
-					</details>
-				{/if}
-				<details>
-					<summary>Shipping & Returns</summary>
-					<p class="small">Australia-wide via Australia Post. Standard $9.95, free over $150. Express $14.95. Returns within 30 days — start from your account. Ordering from overseas? <a href="/contact?topic=international">Contact us</a>.</p>
-				</details>
 			</div>
 		</aside>
+	</div>
+
+	<div class="more">
+		<ProductTabs product={p} {freeShipping} />
 	</div>
 </div>
 
 {#if data.related.length}
-	<section class="section wrap" aria-labelledby="rel">
+	<section class="section wrap rel" aria-labelledby="rel">
 		<h2 id="rel" class="rel-title">You May Also Like</h2>
 		<ProductGrid products={data.related} />
 	</section>
 {/if}
+
+{#if p.size_chart}
+	<Modal bind:open={chartOpen} label={p.size_chart.name ? `Size Chart — ${p.size_chart.name}` : 'Size Chart'}>
+		<SizeChart chart={p.size_chart} caption="{p.title} size chart" />
+		<p class="modal-note">Measurements are taken flat and may vary by ±1 cm. Between sizes? Size up for a relaxed fit.</p>
+	</Modal>
+{/if}
+
+<Modal bind:open={lightbox} label="{p.title} images" variant="full">
+	<Gallery images={p.images} title={p.title} bind:index={slide} mode="lightbox" />
+</Modal>
 
 <style>
 	.crumbs {
 		display: flex;
 		gap: 8px;
 		flex-wrap: wrap;
-		padding: 20px 0;
+		padding: 16px 0;
 	}
 	.crumbs a:hover {
 		color: var(--ink);
 	}
 	.layout {
 		display: grid;
-		grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+		grid-template-columns: minmax(0, 1.15fr) minmax(340px, 1fr);
 		gap: clamp(24px, 4vw, 72px);
-	}
-	.gallery {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 8px;
-	}
-	.gallery figure {
-		margin: 0;
-		background: var(--grey-1);
-		aspect-ratio: 4 / 5;
-		overflow: hidden;
-	}
-	.gallery figure:first-child {
-		grid-column: 1 / -1;
-		aspect-ratio: 4 / 3;
-	}
-	.gallery figure:nth-child(even):last-child {
-		grid-column: 1 / -1;
-		aspect-ratio: 4 / 3;
-	}
-	.gallery img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
+		align-items: start;
 	}
 	.sticky {
 		position: sticky;
@@ -230,68 +239,151 @@
 		font-size: clamp(32px, 3.6vw, 56px);
 		margin-bottom: 10px;
 	}
+	.title .label {
+		margin: 0;
+	}
+	.single {
+		margin: 0;
+	}
+	.cur {
+		color: var(--ink);
+	}
 	.opt {
 		border: 0;
 		margin: 0;
 		padding: 0;
+		min-width: 0;
+	}
+	.legend-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+		margin-bottom: 10px;
 	}
 	.opt legend {
-		margin-bottom: 10px;
 		padding: 0;
+		float: left;
 	}
-	.opt .cur {
+	.chart-link {
+		border: 0;
+		padding: 0;
+		background: none;
 		color: var(--ink);
+		cursor: pointer;
+		font-family: var(--font-body);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+	.chart-link:hover {
+		color: var(--grey-2);
 	}
 	.vals {
-		display: flex;
-		flex-wrap: wrap;
+		clear: both;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
 		gap: 6px;
 	}
-	.vals label {
+	.colour .vals {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+	label.size {
 		position: relative;
-		min-width: 52px;
 		height: 44px;
-		padding: 0 14px;
 		display: grid;
 		place-items: center;
 		border: var(--rule);
-		font-family: var(--font-body);
+		font-size: 13px;
 		font-variant-numeric: tabular-nums;
-		font-size: 12px;
 		cursor: pointer;
 		transition:
 			border-color var(--dur-fast) var(--ease),
 			background var(--dur-fast) var(--ease),
 			color var(--dur-fast) var(--ease);
 	}
-	.vals label:hover {
+	label.size:hover {
 		border-color: var(--ink);
 	}
-	.vals label.on {
+	label.size.on {
 		background: var(--ink);
 		color: var(--white);
 		border-color: var(--ink);
 	}
-	.vals label.oos span {
-		text-decoration: line-through;
+	label.size.oos {
+		cursor: not-allowed;
 		color: var(--grey-2);
+		background: linear-gradient(to top left, transparent calc(50% - 0.5px), var(--grey-3) 50%, transparent calc(50% + 0.5px));
 	}
-	.vals label.on.oos span {
-		color: var(--grey-3);
+	label.size.oos:hover {
+		border-color: var(--grey-3);
+	}
+	label.size.oos span {
+		text-decoration: line-through;
+	}
+	label.size.on.oos {
+		background: var(--grey-2);
+		border-color: var(--grey-2);
+		color: var(--white);
+	}
+	.sw {
+		position: relative;
+		width: 32px;
+		height: 32px;
+		padding: 3px;
+		border: 1px solid transparent;
+		cursor: pointer;
+		transition: border-color var(--dur-fast) var(--ease);
+	}
+	.sw:hover {
+		border-color: var(--grey-3);
+	}
+	.sw.on {
+		border-color: var(--ink);
+	}
+	.chip {
+		display: block;
+		width: 100%;
+		height: 100%;
+	}
+	.chip.light {
+		box-shadow: inset 0 0 0 1px var(--grey-3);
+	}
+	.sw.oos .chip {
+		opacity: 0.35;
+	}
+	.sw.oos::after {
+		content: '';
+		position: absolute;
+		inset: 3px;
+		background: linear-gradient(to top left, transparent calc(50% - 0.75px), var(--ink) 50%, transparent calc(50% + 0.75px));
 	}
 	.vals input {
 		position: absolute;
-		opacity: 0;
 		inset: 0;
 		margin: 0;
-		cursor: pointer;
+		opacity: 0;
+		cursor: inherit;
 	}
 	.vals label:has(input:focus-visible) {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
+	.buy {
+		display: grid;
+		gap: 10px;
+	}
 	.add {
 		height: 56px;
+	}
+	.low {
+		margin: 0;
+		color: var(--ink);
 	}
 	.usp {
 		list-style: none;
@@ -306,66 +398,33 @@
 	.sku {
 		margin: 0;
 	}
-	details {
-		border-top: var(--rule-ink);
+	.more {
+		margin-top: clamp(48px, 6vw, 88px);
 	}
-	summary {
-		list-style: none;
-		cursor: pointer;
-		padding: 16px 0;
-		font-family: var(--font-body);
-		font-variant-numeric: tabular-nums;
-		font-size: 12px;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		display: flex;
-		justify-content: space-between;
-	}
-	summary::-webkit-details-marker {
-		display: none;
-	}
-	summary::after {
-		content: '+';
-	}
-	details[open] summary::after {
-		content: '−';
-	}
-	.desc {
-		font-size: 15px;
-		padding-bottom: 16px;
-	}
-	.small {
-		font-size: 14px;
-		color: #3a3a38;
-	}
-	.small a {
-		text-decoration: underline;
+	.rel {
+		padding-top: clamp(56px, 7vw, 104px);
+		padding-bottom: 0;
 	}
 	.rel-title {
 		margin-bottom: 32px;
 		padding-bottom: 20px;
 		border-bottom: var(--rule-ink);
 	}
+	.modal-note {
+		margin: 16px 0 0;
+		font-size: 13px;
+		color: var(--grey-2);
+	}
 
 	@media (max-width: 900px) {
 		.layout {
 			grid-template-columns: 1fr;
 		}
-		.gallery {
-			display: flex;
-			overflow-x: auto;
-			scroll-snap-type: x mandatory;
-			margin-inline: calc(var(--gutter) * -1);
-			gap: 4px;
-		}
-		.gallery figure,
-		.gallery figure:first-child {
-			flex: 0 0 88%;
-			aspect-ratio: 4 / 5;
-			scroll-snap-align: start;
-		}
 		.sticky {
 			position: static;
+		}
+		.crumbs {
+			padding: 12px 0;
 		}
 	}
 </style>

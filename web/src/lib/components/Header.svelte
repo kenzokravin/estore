@@ -69,7 +69,7 @@
 	{/if}
 	<div class="bar wrap">
 		<button class="icon menu-btn" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} onclick={() => (menu = !menu)}>
-			<Icon name={menu ? 'close' : 'menu'} />
+			<Icon name={menu ? 'close' : 'menu'} size={17} />
 		</button>
 
 		<a class="logo" href="/" aria-label="Southstar home"><Logo /></a>
@@ -82,10 +82,10 @@
 
 		<div class="tools">
 			<span class="hide-sm"><CurrencySwitcher value={currency} id="cur-hdr" /></span>
-			<button class="icon" aria-label="Search" aria-expanded={search} onclick={() => (search = !search)}><Icon name="search" /></button>
-			<a class="icon hide-sm" href="/account" aria-label="Account"><Icon name="user" /></a>
+			<button class="icon" aria-label="Search" aria-expanded={search} onclick={() => (search = !search)}><Icon name="search" size={17} /></button>
+			<a class="icon hide-sm" href="/account" aria-label="Account"><Icon name="user" size={17} /></a>
 			<button class="icon bag" aria-label="Cart, {cart.count} items" onclick={() => (cart.open = true)}>
-				<Icon name="bag" />
+				<Icon name="bag" size={17} />
 				{#if cart.count > 0}<span class="badge">{cart.count}</span>{/if}
 			</button>
 		</div>
@@ -123,11 +123,11 @@
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
-		gap: 24px;
+		gap: 16px;
 	}
 	.logo {
-		height: 15px;
-		width: 99px; /* explicit: svg min-content would otherwise be 300px */
+		height: 10px;
+		width: 66px; /* explicit: svg min-content would otherwise be 300px */
 		display: block;
 		justify-self: start;
 		grid-column: 1;
@@ -139,17 +139,17 @@
 	.nav {
 		grid-column: 2;
 		display: flex;
-		gap: 32px;
+		gap: 26px;
 	}
 	.nav a {
 		font-family: var(--font-body);
 		font-variant-numeric: tabular-nums;
-		font-size: 12px;
+		font-size: 11px;
 		font-weight: 500;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
 		position: relative;
-		padding: 6px 0;
+		padding: 3px 0;
 	}
 	.nav a::after {
 		content: '';
@@ -176,8 +176,8 @@
 		align-items: center;
 		justify-content: center;
 		gap: 12px;
-		min-height: 36px;
-		padding: 6px 48px;
+		min-height: 30px;
+		padding: 5px 44px;
 		position: relative;
 		background: var(--accent);
 		color: var(--white);
@@ -198,8 +198,8 @@
 		right: 8px;
 		top: 50%;
 		translate: 0 -50%;
-		width: 32px;
-		height: 32px;
+		width: 28px;
+		height: 28px;
 		display: grid;
 		place-items: center;
 		border: 0;
@@ -212,13 +212,16 @@
 		justify-self: end;
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 2px;
+	}
+	.tools .hide-sm:first-child {
+		margin-right: 8px;
 	}
 	.icon {
 		display: inline-grid;
 		place-items: center;
-		width: 40px;
-		height: 40px;
+		width: 32px;
+		height: var(--header-h);
 		background: none;
 		border: 0;
 		color: inherit;
@@ -227,18 +230,18 @@
 	}
 	.badge {
 		position: absolute;
-		top: 4px;
-		right: 2px;
-		min-width: 17px;
-		height: 17px;
-		padding: 0 4px;
-		border-radius: 9px;
+		top: 5px;
+		right: 1px;
+		min-width: 14px;
+		height: 14px;
+		padding: 0 3px;
+		border-radius: 7px;
 		background: var(--accent);
 		color: var(--white);
 		font-family: var(--font-body);
 		font-variant-numeric: tabular-nums;
-		font-size: 10px;
-		line-height: 17px;
+		font-size: 9px;
+		line-height: 14px;
 		text-align: center;
 	}
 	.menu-btn {
@@ -296,7 +299,7 @@
 			grid-column: 1;
 			grid-row: 1;
 			justify-self: start;
-			margin-left: -10px;
+			margin-left: -8px;
 		}
 		.logo {
 			grid-column: 2;
