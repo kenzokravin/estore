@@ -174,21 +174,44 @@ pub async fn store_txn(st: &AppState, t: &Value, order_id: Option<Uuid>) -> AppR
 /// Refunds issued outside our approval flow (Stripe dashboard): book the difference.
 async fn charge_refunded(st: &AppState, ch: &Value) -> AppResult<()> {
     let Some((oid, number)) = order_for(st, ch["id"].as_str(), ch["payment_intent"].as_str()).await? else { return Ok(()) };
-    let refunded = ch["amount_refunded"].as_i64().unwrap_or(0);
+    // Only refunds we did NOT create count as external. Ours carry metadata[refund_request] and are
+    // booked by refunds::process — comparing against `amount_refunded` raced with that and double-booked.
+    let Some(charge_id) = ch["id"].as_str() else { return Ok(()) };
+    let mut external = 0i64;
+    let mut after: Option<String> = None;
+    for _ in 0..20 {
+        let mut path = format!("/refunds?charge={charge_id}&limit=100");
+        if let Some(a) = &after {
+            path.push_str(&format!("&starting_after={a}"));
+        }
+        let page = stripe::get(st, &path).await?;
+        let data = page["data"].as_array().cloned().unwrap_or_default();
+        external += data
+            .iter()
+            .filter(|r| r["metadata"]["refund_request"].is_null() && matches!(r["status"].as_str(), Some("succeeded" | "pending")))
+            .filter_map(|r| r["amount"].as_i64())
+            .sum::<i64>();
+        if page["has_more"] != true || data.is_empty() {
+            break;
+        }
+        after = data.last().and_then(|r| r["id"].as_str()).map(str::to_string);
+    }
+    let ctx = AuditCtx::system();
+    let mut tx = st.db.begin().await?;
+    // Lock the order so concurrent deliveries of this event can't both book the difference.
     let (booked, total, total_aud): (i64, i64, i64) = sqlx::query_as(
-        "SELECT COALESCE((SELECT sum(amount) FROM refund_requests WHERE order_id = o.id AND status = 'processed'), 0)::bigint, o.total, o.total_aud
-         FROM orders o WHERE o.id = $1",
+        "SELECT COALESCE((SELECT sum(amount) FROM refund_requests WHERE order_id = o.id AND status = 'processed' AND requested_by = 'stripe'), 0)::bigint,
+                o.total, o.total_aud
+         FROM orders o WHERE o.id = $1 FOR UPDATE",
     )
     .bind(oid)
-    .fetch_one(&st.db)
+    .fetch_one(&mut *tx)
     .await?;
-    let diff = refunded - booked;
+    let diff = external - booked;
     if diff <= 0 {
         return Ok(());
     }
     let amount_aud = if total > 0 { (diff as f64 * total_aud as f64 / total as f64).round() as i64 } else { diff };
-    let ctx = AuditCtx::system();
-    let mut tx = st.db.begin().await?;
     let (rid,): (Uuid,) = sqlx::query_as(
         "INSERT INTO refund_requests (order_id, amount, amount_aud, reason, status, requested_by, approved_by, decided_at)
          VALUES ($1,$2,$3,'Refunded in Stripe dashboard','processed','stripe','stripe', now()) RETURNING id",
@@ -198,7 +221,7 @@ async fn charge_refunded(st: &AppState, ch: &Value) -> AppResult<()> {
     .bind(amount_aud)
     .fetch_one(&mut *tx)
     .await?;
-    refunds::apply_effects(&mut tx, oid, number, diff, amount_aud, false, &rid.to_string(), &ctx).await?;
+    refunds::apply_effects(&mut tx, oid, number, diff, amount_aud, &refunds::Restock::No, &rid.to_string(), &ctx).await?;
     audit::record(&mut tx, &ctx, "refund.external", "refund", Some(rid.to_string()), None, Some(json!({"order_id": oid, "amount": diff}))).await?;
     tx.commit().await?;
     Ok(())

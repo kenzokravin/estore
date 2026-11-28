@@ -46,6 +46,19 @@ pub async fn verified(st: &AppState, c: &Customer) -> AppResult<bool> {
     Ok(v)
 }
 
+/// SQL predicate (orders aliased `o`): orders this customer may see. Orders placed while signed in,
+/// plus guest orders for the email once it is verified — an unverified account (anyone can register
+/// any email) must not see what the real owner bought as a guest.
+pub fn owns_order(customer: u8, email: u8, verified: u8) -> String {
+    format!("((o.customer_id = ${customer} AND (NOT o.guest OR ${verified})) OR (lower(o.email) = lower(${email}) AND ${verified}))")
+}
+
+/// Same-site relative redirect target only (no `//host`, `/\host`, control chars).
+pub fn safe_next(next: Option<String>) -> String {
+    next.filter(|n| n.starts_with('/') && !n.starts_with("//") && !n.contains('\\') && !n.chars().any(char::is_control))
+        .unwrap_or_else(|| "/account".into())
+}
+
 /// New session on every login (rotation): the previous cookie's session is revoked.
 async fn start_session(st: &AppState, jar: CookieJar, customer_id: Uuid) -> AppResult<CookieJar> {
     if let Some(old) = jar.get(CUSTOMER_COOKIE) {
@@ -161,7 +174,7 @@ async fn magic_request(State(st): State<AppState>, client: ClientInfo, Json(b): 
         .bind(&email)
         .execute(&st.db)
         .await?;
-    let next = b.next.filter(|n| n.starts_with('/') && !n.starts_with("//")).unwrap_or_else(|| "/account".into());
+    let next = safe_next(b.next);
     let link = format!("{}/api/account/magic?token={token}&next={}", st.cfg.site_url, urlencode(&next));
     let inner = format!(
         "<h1 style=\"font-family:'Inter Tight',Arial;text-transform:uppercase;font-size:24px\">Sign In</h1>
@@ -197,17 +210,39 @@ async fn magic_verify(State(st): State<AppState>, client: ClientInfo, jar: Cooki
     .fetch_optional(&st.db)
     .await?;
     let Some((email,)) = row else { return Ok((jar, Redirect::to("/account/login?error=expired"))) };
-    let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO customers (email, email_verified_at) VALUES ($1, now())
-         ON CONFLICT (email) DO UPDATE SET email_verified_at = COALESCE(customers.email_verified_at, now()) RETURNING id",
-    )
-    .bind(&email)
-    .fetch_one(&st.db)
-    .await?;
+    let mut tx = st.db.begin().await?;
+    let existing: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, email_verified_at IS NULL FROM customers WHERE email = $1 FOR UPDATE")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let id = match existing {
+        // First proof of ownership: a password set before verification may belong to whoever
+        // pre-registered this email, so drop it and every session it opened (account pre-hijacking).
+        Some((id, true)) => {
+            sqlx::query("UPDATE customers SET email_verified_at = now(), password_hash = NULL WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM customer_sessions WHERE customer_id = $1").bind(id).execute(&mut *tx).await?;
+            id
+        }
+        Some((id, false)) => id,
+        None => {
+            sqlx::query_as::<_, (Uuid,)>(
+                "INSERT INTO customers (email, email_verified_at) VALUES ($1, now())
+                 ON CONFLICT (email) DO UPDATE SET email_verified_at = COALESCE(customers.email_verified_at, now()) RETURNING id",
+            )
+            .bind(&email)
+            .fetch_one(&mut *tx)
+            .await?
+            .0
+        }
+    };
+    tx.commit().await?;
     auth::login_event(&st.db, "customer", Some(id), &email, &client, true).await;
     let jar = start_session(&st, jar, id).await?;
-    let next = q.next.filter(|n| n.starts_with('/') && !n.starts_with("//")).unwrap_or_else(|| "/account".into());
-    Ok((jar, Redirect::to(&next)))
+    Ok((jar, Redirect::to(&safe_next(q.next))))
 }
 
 async fn me(State(st): State<AppState>, c: Customer) -> AppResult<Json<Value>> {
@@ -256,8 +291,8 @@ pub struct OrderRow {
 /// Orders + items with formatted money, for account/operator views.
 pub async fn orders_json(st: &AppState, rows: Vec<OrderRow>) -> AppResult<Vec<Value>> {
     let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-    let items: Vec<(Uuid, Option<Uuid>, String, String, Value, i32, i64, i64)> = sqlx::query_as(
-        "SELECT order_id, variant_id, sku, title, options, qty, unit, line FROM order_items WHERE order_id = ANY($1)",
+    let items: Vec<(Uuid, Option<Uuid>, String, String, Value, i32, i64, i64, Uuid)> = sqlx::query_as(
+        "SELECT order_id, variant_id, sku, title, options, qty, unit, line, id FROM order_items WHERE order_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&st.db)
@@ -269,7 +304,7 @@ pub async fn orders_json(st: &AppState, rows: Vec<OrderRow>) -> AppResult<Vec<Va
                 .iter()
                 .filter(|i| i.0 == o.id)
                 .map(|i| json!({
-                    "variant_id": i.1, "sku": i.2, "title": i.3, "options": i.4, "qty": i.5,
+                    "id": i.8, "order_item_id": i.8, "variant_id": i.1, "sku": i.2, "title": i.3, "options": i.4, "qty": i.5,
                     "unit": money::Money::new(i.6, &o.currency), "line": money::Money::new(i.7, &o.currency)
                 }))
                 .collect();
@@ -290,7 +325,8 @@ pub const ORDER_COLS: &str = "id, number, status, currency, subtotal, discount, 
 
 async fn orders(State(st): State<AppState>, c: Customer) -> AppResult<Json<Value>> {
     let rows: Vec<OrderRow> = sqlx::query_as(&format!(
-        "SELECT {ORDER_COLS} FROM orders WHERE customer_id = $1 OR (lower(email) = lower($2) AND $3) ORDER BY created_at DESC LIMIT 100"
+        "SELECT {ORDER_COLS} FROM orders o WHERE {} ORDER BY created_at DESC LIMIT 100",
+        owns_order(1, 2, 3)
     ))
     .bind(c.id)
     .bind(&c.email)
@@ -384,51 +420,77 @@ struct ReturnBody {
 
 async fn request_return(State(st): State<AppState>, c: Customer, Json(b): Json<ReturnBody>) -> AppResult<Json<Value>> {
     let days: i64 = crate::settings::get(&st.db, "store").await?.and_then(|v| v["returns_days"].as_i64()).unwrap_or(30);
-    let ok: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT id FROM orders WHERE id = $1 AND (customer_id = $2 OR (lower(email) = lower($3) AND $5))
-         AND status IN ('paid','shipped','delivered') AND created_at > now() - make_interval(days => $4::int)",
-    )
-    .bind(b.order_id)
+    let ok: Option<(Uuid,)> = sqlx::query_as(&format!(
+        "SELECT o.id FROM orders o WHERE o.id = $4 AND {}
+         AND o.status IN ('paid','shipped','delivered','partially_refunded') AND o.created_at > now() - make_interval(days => $5::int)",
+        owns_order(1, 2, 3)
+    ))
     .bind(c.id)
     .bind(&c.email)
-    .bind(days as i32)
     .bind(verified(&st, &c).await?)
+    .bind(b.order_id)
+    .bind(days as i32)
     .fetch_optional(&st.db)
     .await?;
     if ok.is_none() {
         return Err(AppError::unprocessable("return_ineligible", format!("Returns are accepted within {days} days of purchase")));
     }
+    // Canonical lines: only this order's items, duplicates merged, qty capped at what was bought.
+    let wanted: Vec<(Uuid, i64)> = b
+        .items
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|it| Some((it["order_item_id"].as_str()?.parse().ok()?, it["qty"].as_i64()?)))
+        .collect();
+    let order_items: Vec<(Uuid, Option<Uuid>, i64, i32)> =
+        sqlx::query_as("SELECT id, variant_id, unit, qty FROM order_items WHERE order_id = $1 ORDER BY id")
+            .bind(b.order_id)
+            .fetch_all(&st.db)
+            .await?;
+    let lines: Vec<(Uuid, Option<Uuid>, i64, i64)> = order_items
+        .iter()
+        .filter_map(|(oi, vid, unit, max)| {
+            let q = wanted.iter().filter(|w| w.0 == *oi).map(|w| w.1.max(0)).sum::<i64>().min(*max as i64);
+            (q > 0).then_some((*oi, *vid, *unit, q))
+        })
+        .collect();
+    if !wanted.is_empty() && lines.is_empty() {
+        return Err(AppError::unprocessable("invalid_items", "Pick at least one item from this order"));
+    }
+    let items = json!(lines.iter().map(|l| json!({"order_item_id": l.0, "qty": l.3})).collect::<Vec<_>>());
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as("INSERT INTO returns (order_id, items, reason) VALUES ($1,$2,$3) RETURNING id")
         .bind(b.order_id)
-        .bind(&b.items)
+        .bind(&items)
         .bind(b.reason.as_deref().map(|r| r.chars().take(1000).collect::<String>()))
         .fetch_one(&mut *tx)
         .await?;
     audit::record(&mut tx, &c.ctx(), "return.request", "return", Some(id.to_string()), None,
-        Some(json!({"order_id": b.order_id, "items": b.items}))).await?;
-    // Amount = Σ unit × qty for the listed order items (else the whole order).
-    let mut amount = 0i64;
-    for it in b.items.as_array().cloned().unwrap_or_default() {
-        let (Some(oi), Some(qty)) = (it["order_item_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()), it["qty"].as_i64()) else { continue };
-        let unit: Option<(i64, i32)> = sqlx::query_as("SELECT unit, qty FROM order_items WHERE id = $1 AND order_id = $2")
-            .bind(oi)
-            .bind(b.order_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if let Some((u, max)) = unit {
-            amount += u * qty.clamp(0, max as i64);
-        }
-    }
+        Some(json!({"order_id": b.order_id, "items": items}))).await?;
     tx.commit().await?;
-    let req = crate::refunds::request(&st, b.order_id, (amount > 0).then_some(amount), b.reason.as_deref(), true, Some(id), &c.ctx()).await?;
+    // Amount = sum of unit x qty for the listed lines (else the whole order); restock exactly those lines.
+    let amount: i64 = lines.iter().map(|l| l.2 * l.3).sum();
+    let restock_items = (!lines.is_empty()).then(|| {
+        lines
+            .iter()
+            .filter_map(|l| l.1.map(|v| crate::refunds::RestockLine { variant_id: v, qty: l.3 as i32 }))
+            .collect::<Vec<_>>()
+    });
+    // Lines whose variant was since deleted can't go back on the shelf.
+    let restock = restock_items.as_ref().is_none_or(|l| !l.is_empty());
+    let req = crate::refunds::request(&st, b.order_id, (amount > 0).then_some(amount), b.reason.as_deref(), restock, restock_items, Some(id), &c.ctx()).await?;
     Ok(Json(json!({ "id": id, "refund_id": req.id, "status": "requested" })))
 }
 
 async fn list_returns(State(st): State<AppState>, c: Customer) -> AppResult<Json<Value>> {
     let rows: Vec<(Uuid, i64, String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT r.id, o.number, r.status, r.reason, r.created_at FROM returns r JOIN orders o ON o.id = r.order_id
-         WHERE o.customer_id = $1 OR (lower(o.email) = lower($2) AND $3) ORDER BY r.created_at DESC",
+        &format!(
+            "SELECT r.id, o.number, r.status, r.reason, r.created_at FROM returns r JOIN orders o ON o.id = r.order_id
+             WHERE {} ORDER BY r.created_at DESC LIMIT 200",
+            owns_order(1, 2, 3)
+        ),
     )
     .bind(c.id)
     .bind(&c.email)
@@ -436,4 +498,18 @@ async fn list_returns(State(st): State<AppState>, c: Customer) -> AppResult<Json
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|r| json!({"id": r.0, "order_number": r.1, "status": r.2, "reason": r.3, "created_at": r.4})).collect::<Vec<_>>() })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_next;
+
+    #[test]
+    fn redirects_stay_on_site() {
+        assert_eq!(safe_next(Some("/account/orders?n=3".into())), "/account/orders?n=3");
+        for bad in ["//evil.com", "/\\evil.com", "https://evil.com", "/\tx", "evil"] {
+            assert_eq!(safe_next(Some(bad.into())), "/account", "{bad}");
+        }
+        assert_eq!(safe_next(None), "/account");
+    }
 }

@@ -519,8 +519,10 @@ async fn remove_member(State(st): State<AppState>, a: AdminUser, Path((id, mid))
 async fn list_returns(State(st): State<AppState>, a: AdminUser, Query(q): Query<StatusQ>) -> AppResult<Json<Value>> {
     a.require(&["fulfilment", "finance"])?;
     let fin = settings::finance(&st.db).await?;
-    let rows: Vec<(Uuid, Uuid, i64, String, i64, Option<String>, String, DateTime<Utc>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT r.id, r.order_id, o.number, o.email, r.amount_aud, r.reason, r.status, r.created_at, r.requested_by, r.repeat_flag
+    let rows: Vec<(Uuid, Uuid, i64, String, i64, Option<String>, String, DateTime<Utc>, Option<String>, bool, i64)> = sqlx::query_as(
+        "SELECT r.id, r.order_id, o.number, o.email, r.amount_aud, r.reason, r.status, r.created_at, r.requested_by, r.repeat_flag,
+                COALESCE((SELECT sum(p.amount_aud) FROM refund_requests p
+                          WHERE p.order_id = r.order_id AND p.id <> r.id AND p.status IN ('approved','processed')), 0)::bigint
          FROM refund_requests r JOIN orders o ON o.id = r.order_id
          WHERE ($1::text IS NULL OR r.status = $1) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
     )
@@ -532,20 +534,14 @@ async fn list_returns(State(st): State<AppState>, a: AdminUser, Query(q): Query<
         "items": rows.iter().map(|r| json!({
             "id": r.0, "order_id": r.1, "order_number": r.2, "customer_email": r.3, "amount_aud": r.4, "reason": r.5,
             "status": r.6, "requested_at": r.7, "requested_by": r.8,
-            "needs_approval": refunds::needs_approval(r.4, r.9, &fin), "repeat_flag": r.9,
+            "needs_approval": refunds::needs_approval(r.4 + r.10, r.9, &fin), "repeat_flag": r.9,
         })).collect::<Vec<_>>(),
     })))
 }
 
 async fn approve_return(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     a.require(&["fulfilment"])?;
-    let fin = settings::finance(&st.db).await?;
-    let (amount_aud, repeat): (i64, bool) = sqlx::query_as("SELECT amount_aud, repeat_flag FROM refund_requests WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&st.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if refunds::needs_approval(amount_aud, repeat, &fin) && a.role != "owner" {
+    if refunds::requires_owner(&st, id).await? && a.role != "owner" {
         return Err(AppError::ForbiddenCode("owner_required", "This refund needs owner approval".into()));
     }
     refunds::process(&st, id, &a.ctx()).await?;

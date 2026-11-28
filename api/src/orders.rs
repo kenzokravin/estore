@@ -96,8 +96,8 @@ pub async fn create(
     let (id, number): (Uuid, i64) = sqlx::query_as(
         "INSERT INTO orders (customer_id, org_id, email, status, currency, subtotal, discount, shipping, tax, total, total_aud,
             discount_code, discount_id, affiliate_id, shipping_address, shipping_method, stripe_session, stripe_payment_intent,
-            channel, source, first_visit_id, last_visit_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+            channel, source, first_visit_id, last_visit_id, guest)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
          RETURNING id, number",
     )
     .bind(customer_id)
@@ -122,6 +122,7 @@ pub async fn create(
     .bind(&o.source)
     .bind(o.first_visit_id)
     .bind(o.last_visit_id)
+    .bind(o.customer_id.is_none())
     .fetch_one(&mut **tx)
     .await?;
 
@@ -177,13 +178,49 @@ pub async fn create(
     event(tx, id, "created", json!({"status": o.status, "total": o.total, "currency": o.currency, "channel": o.channel}), ctx).await?;
 
     if let Some(did) = o.discount_id {
+        // S2: guests only reveal their email at Stripe, so per-customer / first-order rules are
+        // re-checked here against the paying email. Payment is already taken → flag for review.
+        let rules: Option<(Option<i32>, bool)> =
+            sqlx::query_as("SELECT per_customer_limit, first_order_only FROM discount_codes WHERE id = $1")
+                .bind(did)
+                .fetch_optional(&mut **tx)
+                .await?;
+        if let Some((per_customer, first_only)) = rules {
+            if let Some(limit) = per_customer {
+                let (used,): (i64,) = sqlx::query_as(
+                    "SELECT count(*) FROM discount_redemptions WHERE discount_id = $1 AND (customer_id = $2 OR email = $3)",
+                )
+                .bind(did)
+                .bind(customer_id)
+                .bind(normalize_email(&o.email))
+                .fetch_one(&mut **tx)
+                .await?;
+                if used >= limit as i64 {
+                    flags.push("discount_per_customer_limit".into());
+                }
+            }
+            if first_only {
+                let (prior,): (i64,) = sqlx::query_as(
+                    "SELECT count(*) FROM orders WHERE id <> $1 AND status NOT IN ('cancelled','pending')
+                     AND (customer_id = $2 OR lower(email) = lower($3))",
+                )
+                .bind(id)
+                .bind(customer_id)
+                .bind(&o.email)
+                .fetch_one(&mut **tx)
+                .await?;
+                if prior > 0 {
+                    flags.push("discount_not_first_order".into());
+                }
+            }
+        }
         sqlx::query(
             "INSERT INTO discount_redemptions (discount_id, order_id, customer_id, email) VALUES ($1,$2,$3,$4)
              ON CONFLICT DO NOTHING",
         )
         .bind(did)
         .bind(id)
-        .bind(o.customer_id)
+        .bind(customer_id)
         .bind(normalize_email(&o.email))
         .execute(&mut **tx)
         .await?;
@@ -208,7 +245,7 @@ pub async fn create(
                 .await?;
         // No commission on self-referral (S3).
         let own = row.as_ref().is_some_and(|(_, cid, email)| {
-            (cid.is_some() && *cid == o.customer_id) || normalize_email(email) == normalize_email(&o.email)
+            *cid == Some(customer_id) || normalize_email(email) == normalize_email(&o.email)
         });
         if own {
             flags.push("self_referral".into());

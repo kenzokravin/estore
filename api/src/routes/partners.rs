@@ -306,15 +306,26 @@ async fn add_member(State(st): State<AppState>, c: Customer, Json(b): Json<Membe
     }
     let new_role = if b.role.as_deref() == Some("org_admin") { "org_admin" } else { "buyer" };
     let mut tx = st.db.begin().await?;
-    let (cid, existing_org): (Uuid, Option<Uuid>) = sqlx::query_as(
-        "INSERT INTO customers (email) VALUES ($1) ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id, org_id",
-    )
-    .bind(&email)
-    .fetch_one(&mut *tx)
-    .await?;
-    if existing_org.is_some_and(|o| o != org) {
-        return Err(AppError::unprocessable("other_org", "That person belongs to another operator"));
-    }
+    // An org admin may create a brand-new buyer, or change roles within their own org, but must not
+    // annex someone's existing account (their future orders would become visible to this org).
+    let created: Option<(Uuid,)> = sqlx::query_as("INSERT INTO customers (email) VALUES ($1) ON CONFLICT (email) DO NOTHING RETURNING id")
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let cid = match created {
+        Some((id,)) => id,
+        None => {
+            let (id, existing_org): (Uuid, Option<Uuid>) =
+                sqlx::query_as("SELECT id, org_id FROM customers WHERE email = $1").bind(&email).fetch_one(&mut *tx).await?;
+            if existing_org != Some(org) {
+                return Err(AppError::unprocessable(
+                    "existing_account",
+                    "That email already has a Southstar account — ask us to link it to your organisation",
+                ));
+            }
+            id
+        }
+    };
     sqlx::query("INSERT INTO org_members (org_id, customer_id, role) VALUES ($1,$2,$3) ON CONFLICT (org_id, customer_id) DO UPDATE SET role = EXCLUDED.role")
         .bind(org)
         .bind(cid)

@@ -261,10 +261,10 @@ async fn bulk_add(
         .bind(org)
         .fetch_all(&st.db)
         .await?;
-    let mut tx = st.db.begin().await?;
     if b.items.len() > 500 || b.items.iter().any(|i| i.qty > 10_000) {
         return Err(AppError::bad("invalid_qty", "Bulk orders are limited to 10,000 per line"));
     }
+    let mut tx = st.db.begin().await?;
     for it in b.items.iter().filter(|i| i.qty > 0) {
         let moq = moqs.iter().find(|m| m.0 == it.variant_id).map(|m| m.1).unwrap_or(1);
         if it.qty < moq {
@@ -294,16 +294,22 @@ async fn reorder(
 ) -> AppResult<(CookieJar, Json<CartView>)> {
     let cust = c.as_ref().ok_or(AppError::Unauthorized)?;
     let (id, jar) = ensure_cart(&st, jar, Some(cust.id)).await?;
-    let res = sqlx::query(
+    let verified = crate::routes::account::verified(&st, cust).await?;
+    // Own orders (guest ones only once the email is verified) or the operator org's orders; active products only.
+    let res = sqlx::query(&format!(
         "INSERT INTO cart_items (cart_id, variant_id, qty)
-         SELECT $1, oi.variant_id, oi.qty FROM order_items oi JOIN orders o ON o.id = oi.order_id
-         WHERE o.id = $2 AND (o.customer_id = $3 OR (o.org_id IS NOT NULL AND o.org_id = $4)) AND oi.variant_id IS NOT NULL
-         ON CONFLICT (cart_id, variant_id) DO UPDATE SET qty = cart_items.qty + EXCLUDED.qty",
-    )
+         SELECT $4, oi.variant_id, LEAST(oi.qty, 99) FROM order_items oi JOIN orders o ON o.id = oi.order_id
+         JOIN variants v ON v.id = oi.variant_id JOIN products p ON p.id = v.product_id AND p.status = 'active'
+         WHERE o.id = $5 AND ({} OR (o.org_id IS NOT NULL AND o.org_id = $6))
+         ON CONFLICT (cart_id, variant_id) DO UPDATE SET qty = LEAST(cart_items.qty + EXCLUDED.qty, 99)",
+        crate::routes::account::owns_order(1, 2, 3)
+    ))
+    .bind(cust.id)
+    .bind(&cust.email)
+    .bind(verified)
     .bind(id)
     .bind(order_id)
-    .bind(cust.id)
-    .bind(cust.org_id)
+    .bind(crate::auth::approved_org(&st.db, Some(cust)).await?)
     .execute(&st.db)
     .await?;
     if res.rows_affected() == 0 {

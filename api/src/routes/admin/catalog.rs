@@ -465,7 +465,9 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
             seo_title, seo_description, og_image, sort)
          VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, subtitle = EXCLUDED.subtitle,
-            description_json = EXCLUDED.description_json, description_html = EXCLUDED.description_html, specs = EXCLUDED.specs,
+            description_json = CASE WHEN EXCLUDED.description_json IS NULL AND EXCLUDED.description_html = products.description_html
+                THEN products.description_json ELSE EXCLUDED.description_json END,
+            description_html = EXCLUDED.description_html, specs = EXCLUDED.specs,
             status = EXCLUDED.status, featured = EXCLUDED.featured, badges = EXCLUDED.badges, seo_title = EXCLUDED.seo_title,
             seo_description = EXCLUDED.seo_description, og_image = EXCLUDED.og_image, sort = EXCLUDED.sort, updated_at = now()
          RETURNING id",

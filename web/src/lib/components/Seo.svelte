@@ -24,7 +24,7 @@
 	const url = $derived(abs(canonical ?? page.url.pathname));
 	const img = $derived(image ? abs(image) : null);
 	const ld = $derived(
-		jsonld.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\u003c')}</` + 'script>')
+		jsonld.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</` + 'script>')
 	);
 </script>
 

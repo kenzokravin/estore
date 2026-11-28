@@ -29,7 +29,13 @@ pub struct Cached {
 
 impl AppState {
     pub fn new_cache() -> moka::future::Cache<String, Cached> {
-        moka::future::Cache::builder().max_capacity(2_000).time_to_live(Duration::from_secs(60)).build()
+        // Weighed by bytes (64 MiB): an entry count alone let `?x=1..2000` variants of a large
+        // response (catalog feed) pin gigabytes of memory.
+        moka::future::Cache::builder()
+            .weigher(|k: &String, v: &Cached| (k.len() + v.body.len()).try_into().unwrap_or(u32::MAX))
+            .max_capacity(64 * 1024 * 1024)
+            .time_to_live(Duration::from_secs(60))
+            .build()
     }
 
     /// Call after anything that changes public catalogue/content/stock.

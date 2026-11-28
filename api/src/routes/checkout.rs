@@ -316,7 +316,8 @@ struct StatusQ {
 }
 
 async fn status(State(st): State<AppState>, Query(q): Query<StatusQ>) -> AppResult<Json<Value>> {
-    if !q.session_id.starts_with("cs_") {
+    // Interpolated into a Stripe API path: allow only Stripe's id charset (no `/`, `..`, `?`).
+    if !q.session_id.starts_with("cs_") || q.session_id.len() > 255 || !q.session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(AppError::NotFound);
     }
     let s = stripe::get(&st, &format!("/checkout/sessions/{}", q.session_id)).await?;
@@ -358,11 +359,15 @@ pub async fn complete_session(st: &AppState, s: &Value) -> AppResult<()> {
     o.total = s["amount_total"].as_i64().unwrap_or(o.subtotal - o.discount);
     o.shipping = s["total_details"]["amount_shipping"].as_i64().unwrap_or(0);
     o.tax = s["total_details"]["amount_tax"].as_i64().unwrap_or(0);
+    let our_discount = o.discount;
     o.discount = s["total_details"]["amount_discount"].as_i64().unwrap_or(o.discount);
+    if o.discount != our_discount {
+        o.flags.push(format!("discount_mismatch:expected={our_discount},got={}", o.discount));
+    }
     o.total_aud = fx.to_aud(o.total, &currency);
     o.net_aud = fx.to_aud(o.subtotal - o.discount, &currency);
     // S1: Stripe's total must equal what we priced (items − our discount + shipping we offered).
-    let expected = o.subtotal - o.discount + o.shipping;
+    let expected = o.subtotal - our_discount + o.shipping;
     if o.total != expected {
         o.flags.push(format!("amount_mismatch:expected={expected},got={}", o.total));
     }

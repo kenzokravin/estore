@@ -93,6 +93,23 @@ pub fn ok() -> Json<Value> {
 
 // ── auth ───────────────────────────────────────────────────────
 
+#[cfg(test)]
+mod tests {
+    use super::csv_cell;
+
+    #[test]
+    fn csv_cells_neutralise_formulas() {
+        assert_eq!(csv_cell("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(csv_cell("@SUM(A1)"), "\"'@SUM(A1)\"");
+        assert_eq!(csv_cell("+61 400"), "\"'+61 400\"");
+        assert_eq!(csv_cell("-1+cmd|' /C calc'!A0"), "\"'-1+cmd|' /C calc'!A0\"");
+        assert_eq!(csv_cell("\tx"), "\"'\tx\"");
+        assert_eq!(csv_cell("-12.50"), "\"-12.50\"");
+        assert_eq!(csv_cell("-1e9"), "\"'-1e9\"");
+        assert_eq!(csv_cell("plain"), "\"plain\"");
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoginBody {
@@ -320,8 +337,10 @@ async fn audit_list(State(st): State<AppState>, a: AdminUser, Query(q): Query<Au
 }
 
 pub fn csv_cell(s: &str) -> String {
-    // Quote + neutralise spreadsheet formula injection.
-    let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.to_string() };
+    // Quote + neutralise spreadsheet formula injection (= + - @ tab CR). Plain numbers ("-12.50")
+    // can't be formulas and stay numeric for Xero/Excel.
+    let numeric = s.parse::<f64>().is_ok_and(f64::is_finite) && !s.contains(['e', 'E', 'i', 'I', 'n', 'N']);
+    let s = if !numeric && s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 

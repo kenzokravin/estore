@@ -85,7 +85,7 @@ pub async fn price_lines(
         sqlx::query_as(
             "SELECT p.id, p.slug, p.title, i.url, i.alt, i.width, i.height FROM products p
              LEFT JOIN LATERAL (SELECT url, alt, width, height FROM product_images WHERE product_id = p.id ORDER BY position LIMIT 1) i ON true
-             WHERE p.id = ANY($1)",
+             WHERE p.id = ANY($1) AND p.status = 'active'",
         )
         .bind(&pids)
         .fetch_all(db)
@@ -94,6 +94,7 @@ pub async fn price_lines(
     let mut out = vec![];
     for (item_id, vid, qty) in items {
         let Some(v) = variants.iter().find(|v| v.id == *vid) else { continue };
+        // Draft/archived products are never priced (S1): bulk grid, reorder and stale carts can't buy them.
         let Some(p) = products.iter().find(|p| p.0 == v.product_id) else { continue };
         let (unit, _) = pricing.variant(v);
         let line = Money::new(unit.amount * *qty as i64, currency);

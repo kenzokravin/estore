@@ -219,86 +219,120 @@ fn acp_error(status: StatusCode, code: &str, msg: &str) -> Response {
     (status, Json(json!({ "type": "invalid_request", "code": code, "message": msg }))).into_response()
 }
 
-/// Resolve item ids (SKU or variant uuid) → variant ids.
+/// Resolve item ids (SKU or variant uuid) → variant ids, in request order (one query, S14/DB rule 1).
 async fn resolve_items(st: &AppState, items: &[AcpItem]) -> AppResult<Vec<(Uuid, i32, String)>> {
-    let mut out = vec![];
-    for it in items {
-        let row: Option<(Uuid,)> = sqlx::query_as(
-            "SELECT v.id FROM variants v JOIN products p ON p.id = v.product_id
-             WHERE p.status = 'active' AND (v.sku = $1 OR v.id::text = $1)",
-        )
-        .bind(&it.id)
-        .fetch_optional(&st.db)
-        .await?;
-        if let Some((vid,)) = row {
-            out.push((vid, it.quantity.clamp(1, 99), it.id.clone()));
-        }
-    }
-    Ok(out)
+    let keys: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT v.id, v.sku FROM variants v JOIN products p ON p.id = v.product_id
+         WHERE p.status = 'active' AND (v.sku = ANY($1) OR v.id::text = ANY($1))",
+    )
+    .bind(&keys)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(items
+        .iter()
+        .filter_map(|it| {
+            rows.iter()
+                .find(|(id, sku)| *sku == it.id || id.to_string() == it.id)
+                .map(|(vid, _)| (*vid, it.quantity.clamp(1, 99), it.id.clone()))
+        })
+        .collect())
+}
+
+/// Server-side price of a session's items + shipping (S1). The single source for both what we show
+/// and what we charge, so the charged amount and the order lines can never diverge.
+struct Quote {
+    resolved: Vec<(Uuid, i32, String)>,
+    lines: Vec<cart::PricedLine>,
+    pricing: Pricing,
+    requested: usize,
+    items_total: i64,
+    ship_amt: i64,
+    total: i64,
+    std_amt: i64,
+    exp_amt: i64,
+    selected: String,
+}
+
+async fn quote(st: &AppState, items: Value, currency: &str, option: Option<String>) -> AppResult<Quote> {
+    let req: Vec<AcpItem> = serde_json::from_value(items).unwrap_or_default();
+    let resolved = resolve_items(st, &req).await?;
+    let triples: Vec<(Uuid, Uuid, i32)> = resolved.iter().map(|(v, q, _)| (Uuid::new_v4(), *v, *q)).collect();
+    let (priced, pricing) = cart::price_lines(&st.db, &triples, currency, None).await?;
+    let lines: Vec<cart::PricedLine> = priced.into_iter().map(|(_, l, _)| l).collect();
+    let items_total: i64 = lines.iter().map(|l| l.unit * l.qty as i64).sum();
+    let subtotal_aud: i64 = lines.iter().map(|l| l.aud_unit * l.qty as i64).sum();
+    let ship = settings::shipping(&st.db).await?;
+    let std_amt = if subtotal_aud >= ship.free_threshold { 0 } else { pricing.fx.convert(ship.standard, currency) };
+    let exp_amt = pricing.fx.convert(ship.express, currency);
+    let selected = option.unwrap_or_else(|| "standard".into());
+    let ship_amt = if selected == "express" { exp_amt } else { std_amt };
+    Ok(Quote {
+        resolved,
+        lines,
+        pricing,
+        requested: req.len(),
+        items_total,
+        ship_amt,
+        total: items_total + ship_amt,
+        std_amt,
+        exp_amt,
+        selected,
+    })
 }
 
 /// Build the ACP CheckoutSession object from a stored row.
 async fn render_session(st: &AppState, id: &str) -> AppResult<Value> {
+    Ok(render(st, id).await?.0)
+}
+
+async fn render(st: &AppState, id: &str) -> AppResult<(Value, Quote)> {
     let (status, currency, items, buyer, address, option, order_id): (String, String, Value, Option<Value>, Option<Value>, Option<String>, Option<Uuid>) =
         sqlx::query_as("SELECT status, currency, items, buyer, address, fulfillment_option, order_id FROM acp_sessions WHERE id = $1")
             .bind(id)
             .fetch_optional(&st.db)
             .await?
             .ok_or(AppError::NotFound)?;
-    let req: Vec<AcpItem> = serde_json::from_value(items).unwrap_or_default();
-    let resolved = resolve_items(st, &req).await?;
-    let triples: Vec<(Uuid, Uuid, i32)> = resolved.iter().map(|(v, q, _)| (Uuid::new_v4(), *v, *q)).collect();
-    let (lines, pricing) = cart::price_lines(&st.db, &triples, &currency, None).await?;
+    let q = quote(st, items, &currency, option).await?;
 
     let mut messages = vec![];
     let mut line_items = vec![];
-    let mut items_total = 0i64;
-    let mut subtotal_aud = 0i64;
-    for (i, (_, l, _)) in lines.iter().enumerate() {
+    for (i, l) in q.lines.iter().enumerate() {
         let base = l.unit * l.qty as i64;
-        items_total += base;
-        subtotal_aud += l.aud_unit * l.qty as i64;
         if l.qty > l.variant.stock {
             messages.push(json!({"type": "error", "code": "out_of_stock", "param": format!("$.line_items[{i}]"),
                 "content_type": "plain", "content": format!("Only {} in stock", l.variant.stock.max(0))}));
         }
         line_items.push(json!({
             "id": l.variant.sku,
-            "item": {"id": resolved.get(i).map(|r| r.2.clone()).unwrap_or_else(|| l.variant.sku.clone()), "quantity": l.qty},
+            "item": {"id": q.resolved.get(i).map(|r| r.2.clone()).unwrap_or_else(|| l.variant.sku.clone()), "quantity": l.qty},
             "base_amount": base, "discount": 0, "subtotal": base, "tax": base / 11, "total": base,
         }));
     }
-    if lines.len() < req.len() {
+    if q.lines.len() < q.requested {
         messages.push(json!({"type": "error", "code": "invalid", "content_type": "plain", "content": "One or more items are unavailable"}));
     }
 
-    let ship = settings::shipping(&st.db).await?;
-    let fx = &pricing.fx;
-    let std_amt = if subtotal_aud >= ship.free_threshold { 0 } else { fx.convert(ship.standard, &currency) };
-    let exp_amt = fx.convert(ship.express, &currency);
     let now = chrono::Utc::now();
     let opt = |id: &str, title: &str, amt: i64, min: i64, max: i64| json!({
         "type": "shipping", "id": id, "title": title, "subtitle": format!("{min}–{max} business days"), "carrier": "Australia Post",
         "earliest_delivery_time": now + chrono::Duration::days(min), "latest_delivery_time": now + chrono::Duration::days(max + 2),
         "subtotal": amt, "tax": amt / 11, "total": amt,
     });
-    let options = vec![opt("standard", "Standard", std_amt, 2, 7), opt("express", "Express", exp_amt, 1, 3)];
-    let selected = option.clone().unwrap_or_else(|| "standard".into());
-    let ship_amt = if selected == "express" { exp_amt } else { std_amt };
-    let total = items_total + ship_amt;
+    let options = vec![opt("standard", "Standard", q.std_amt, 2, 7), opt("express", "Express", q.exp_amt, 1, 3)];
 
     let au = address.as_ref().map(|a| a["country"].as_str().unwrap_or_default().eq_ignore_ascii_case("AU"));
     if au == Some(false) {
         messages.push(json!({"type": "error", "code": "invalid", "param": "$.fulfillment_address",
             "content_type": "plain", "content": "We currently ship within Australia only"}));
     }
-    let ready = !lines.is_empty() && address.is_some() && au == Some(true) && messages.iter().all(|m| m["type"] != "error");
+    let ready = !q.lines.is_empty() && address.is_some() && au == Some(true) && messages.iter().all(|m| m["type"] != "error");
     let status = match status.as_str() {
-        "completed" | "canceled" => status,
+        "completed" | "canceled" | "in_progress" => status,
         _ if ready => "ready_for_payment".into(),
         _ => "not_ready_for_payment".into(),
     };
-    sqlx::query("UPDATE acp_sessions SET status = $2, updated_at = now() WHERE id = $1 AND status NOT IN ('completed','canceled')")
+    sqlx::query("UPDATE acp_sessions SET status = $2, updated_at = now() WHERE id = $1 AND status NOT IN ('completed','canceled','in_progress')")
         .bind(id)
         .bind(&status)
         .execute(&st.db)
@@ -314,13 +348,13 @@ async fn render_session(st: &AppState, id: &str) -> AppResult<Value> {
         "line_items": line_items,
         "fulfillment_address": address,
         "fulfillment_options": options,
-        "fulfillment_option_id": selected,
+        "fulfillment_option_id": q.selected,
         "totals": [
-            {"type": "items_base_amount", "display_text": "Item(s) total", "amount": items_total},
-            {"type": "subtotal", "display_text": "Subtotal", "amount": items_total},
-            {"type": "fulfillment", "display_text": "Shipping", "amount": ship_amt},
-            {"type": "tax", "display_text": "GST (included)", "amount": total / 11},
-            {"type": "total", "display_text": "Total", "amount": total},
+            {"type": "items_base_amount", "display_text": "Item(s) total", "amount": q.items_total},
+            {"type": "subtotal", "display_text": "Subtotal", "amount": q.items_total},
+            {"type": "fulfillment", "display_text": "Shipping", "amount": q.ship_amt},
+            {"type": "tax", "display_text": "GST (included)", "amount": q.total / 11},
+            {"type": "total", "display_text": "Total", "amount": q.total},
         ],
         "messages": messages,
         "links": [
@@ -333,13 +367,13 @@ async fn render_session(st: &AppState, id: &str) -> AppResult<Value> {
         let (num,): (i64,) = sqlx::query_as("SELECT number FROM orders WHERE id = $1").bind(oid).fetch_one(&st.db).await?;
         out["order"] = json!({"id": oid, "checkout_session_id": id, "permalink_url": format!("{s}/account/orders?n={num}")});
     }
-    Ok(out)
+    Ok((out, q))
 }
 
 async fn acp_create(State(st): State<AppState>, Json(b): Json<AcpBody>) -> AppResult<Response> {
     let items = b.items.unwrap_or_default();
-    if items.is_empty() {
-        return Ok(acp_error(StatusCode::BAD_REQUEST, "missing", "items is required"));
+    if items.is_empty() || items.len() > 50 {
+        return Ok(acp_error(StatusCode::BAD_REQUEST, "missing", "items is required (max 50)"));
     }
     let currency = money::normalize(b.currency.as_deref());
     let id = format!("cs_ss_{}", &random_token()[..24]);
@@ -360,17 +394,14 @@ async fn acp_get(State(st): State<AppState>, Path(id): Path<String>) -> AppResul
 }
 
 async fn acp_update(State(st): State<AppState>, Path(id): Path<String>, Json(b): Json<AcpBody>) -> AppResult<Response> {
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM acp_sessions WHERE id = $1")
-        .bind(&id)
-        .fetch_optional(&st.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if status == "completed" || status == "canceled" {
-        return Ok(acp_error(StatusCode::METHOD_NOT_ALLOWED, "invalid", "Session is closed"));
+    if b.items.as_ref().is_some_and(|i| i.len() > 50) {
+        return Ok(acp_error(StatusCode::BAD_REQUEST, "invalid", "At most 50 items"));
     }
-    sqlx::query(
+    // Conditional write: a session being paid for (in_progress) or closed can't change underneath the charge.
+    let r = sqlx::query(
         "UPDATE acp_sessions SET items = COALESCE($2, items), buyer = COALESCE($3, buyer), address = COALESCE($4, address),
-           fulfillment_option = COALESCE($5, fulfillment_option), updated_at = now() WHERE id = $1",
+           fulfillment_option = COALESCE($5, fulfillment_option), updated_at = now()
+         WHERE id = $1 AND status NOT IN ('completed','canceled','in_progress')",
     )
     .bind(&id)
     .bind(b.items.map(|i| json!(i.iter().map(|x| json!({"id": x.id, "quantity": x.quantity})).collect::<Vec<_>>())))
@@ -379,6 +410,13 @@ async fn acp_update(State(st): State<AppState>, Path(id): Path<String>, Json(b):
     .bind(&b.fulfillment_option_id)
     .execute(&st.db)
     .await?;
+    if r.rows_affected() == 0 {
+        let exists: Option<(String,)> = sqlx::query_as("SELECT status FROM acp_sessions WHERE id = $1").bind(&id).fetch_optional(&st.db).await?;
+        return match exists {
+            None => Err(AppError::NotFound),
+            Some(_) => Ok(acp_error(StatusCode::METHOD_NOT_ALLOWED, "invalid", "Session is closed")),
+        };
+    }
     Ok(Json(render_session(&st, &id).await?).into_response())
 }
 
@@ -388,14 +426,32 @@ struct CompleteBody {
     payment_data: Value,
 }
 
+async fn release(st: &AppState, id: &str) {
+    let r = sqlx::query("UPDATE acp_sessions SET status = 'ready_for_payment', updated_at = now() WHERE id = $1 AND status = 'in_progress'")
+        .bind(id)
+        .execute(&st.db)
+        .await;
+    if let Err(e) = r {
+        tracing::warn!(error = %e, id, "acp session not released");
+    }
+}
+
 async fn acp_complete(
     State(st): State<AppState>,
     client: ClientInfo,
     Path(id): Path<String>,
     Json(b): Json<CompleteBody>,
 ) -> AppResult<Response> {
+    let token = b.payment_data["token"].as_str().unwrap_or_default().to_string();
+    if b.payment_data["provider"] != "stripe" || token.is_empty() {
+        return Ok(acp_error(StatusCode::BAD_REQUEST, "invalid", "payment_data must be a Stripe shared payment token"));
+    }
     if let Some(buyer) = &b.buyer {
-        sqlx::query("UPDATE acp_sessions SET buyer = $2 WHERE id = $1").bind(&id).bind(buyer).execute(&st.db).await?;
+        sqlx::query("UPDATE acp_sessions SET buyer = $2 WHERE id = $1 AND status NOT IN ('completed','canceled','in_progress')")
+            .bind(&id)
+            .bind(buyer)
+            .execute(&st.db)
+            .await?;
     }
     let session = render_session(&st, &id).await?;
     if session["status"] == "completed" {
@@ -404,60 +460,74 @@ async fn acp_complete(
     if session["status"] != "ready_for_payment" {
         return Ok(acp_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid", "Session isn't ready for payment"));
     }
-    let token = b.payment_data["token"].as_str().unwrap_or_default();
-    if b.payment_data["provider"] != "stripe" || token.is_empty() {
-        return Ok(acp_error(StatusCode::BAD_REQUEST, "invalid", "payment_data must be a Stripe shared payment token"));
+    // Claim the session: from here until completion/release nothing (update, a second complete) can change it.
+    let claimed = sqlx::query("UPDATE acp_sessions SET status = 'in_progress', updated_at = now() WHERE id = $1 AND status = 'ready_for_payment'")
+        .bind(&id)
+        .execute(&st.db)
+        .await?;
+    if claimed.rows_affected() == 0 {
+        return Ok(acp_error(StatusCode::CONFLICT, "in_progress", "Payment for this session is already in progress"));
     }
-    let email = session["buyer"]["email"].as_str().unwrap_or_default().to_string();
-    if email.is_empty() {
+    match charge_and_order(&st, &client, &id, &token).await {
+        Ok(resp) => Ok(resp),
+        Err(e) => {
+            release(&st, &id).await;
+            Err(e)
+        }
+    }
+}
+
+async fn charge_and_order(st: &AppState, client: &ClientInfo, id: &str, token: &str) -> AppResult<Response> {
+    // Re-read and price the claimed (now frozen) session once: the same quote is charged and recorded.
+    let (session, q) = render(st, id).await?;
+    let email = session["buyer"]["email"].as_str().unwrap_or_default().trim().to_string();
+    if !crate::routes::subscribe::valid_email(&email) {
+        release(st, id).await;
         return Ok(acp_error(StatusCode::BAD_REQUEST, "missing", "buyer.email is required"));
     }
-    let total = session["totals"].as_array().and_then(|t| t.iter().find(|x| x["type"] == "total")).and_then(|x| x["amount"].as_i64()).unwrap_or(0);
-    let shipping = session["totals"].as_array().and_then(|t| t.iter().find(|x| x["type"] == "fulfillment")).and_then(|x| x["amount"].as_i64()).unwrap_or(0);
+    if q.lines.is_empty() || q.lines.len() < q.requested || q.lines.iter().any(|l| l.qty > l.variant.stock) {
+        release(st, id).await;
+        return Ok(acp_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid", "Session isn't ready for payment"));
+    }
     let currency = session["currency"].as_str().unwrap_or("aud").to_ascii_uppercase();
 
-    // Charge with the Shared Payment Token.
+    // Charge with the Shared Payment Token. Key includes the token so a retry with a new token isn't
+    // answered with Stripe's cached decline; same token → same PaymentIntent (no double charge).
     let mut f: Form = vec![];
-    kv(&mut f, "amount", total);
+    kv(&mut f, "amount", q.total);
     kv(&mut f, "currency", currency.to_ascii_lowercase());
     kv(&mut f, "shared_payment_granted_token", token);
     kv(&mut f, "confirm", "true");
     kv(&mut f, "receipt_email", &email);
-    kv(&mut f, "metadata[acp_session]", &id);
-    let pi = stripe::post(&st, "/payment_intents", &f, Some(&format!("acp-{id}"))).await?;
+    kv(&mut f, "metadata[acp_session]", id);
+    let key = format!("acp-{id}-{}", &crate::auth::hash_token(token)[..16]);
+    let pi = stripe::post(st, "/payment_intents", &f, Some(&key)).await?;
     if pi["status"] != "succeeded" && pi["status"] != "processing" {
+        release(st, id).await;
         return Ok(acp_error(StatusCode::PAYMENT_REQUIRED, "payment_declined", "Payment was not successful"));
     }
 
-    let req: Vec<AcpItem> = sqlx::query_as::<_, (Value,)>("SELECT items FROM acp_sessions WHERE id = $1")
-        .bind(&id)
-        .fetch_one(&st.db)
-        .await
-        .map(|r| serde_json::from_value(r.0).unwrap_or_default())?;
-    let resolved = resolve_items(&st, &req).await?;
-    let triples: Vec<(Uuid, Uuid, i32)> = resolved.iter().map(|(v, q, _)| (Uuid::new_v4(), *v, *q)).collect();
-    let (lines, pricing) = cart::price_lines(&st.db, &triples, &currency, None).await?;
-    let subtotal: i64 = lines.iter().map(|(_, l, _)| l.unit * l.qty as i64).sum();
     let source = client.user_agent.as_deref().map(agent_name);
-    let o = NewOrder {
+    let mut o = NewOrder {
         email,
         status: "paid".into(),
         currency: currency.clone(),
-        subtotal,
-        shipping,
-        tax: total / 11,
-        total,
-        total_aud: pricing.fx.to_aud(total, &currency),
-        net_aud: pricing.fx.to_aud(subtotal, &currency),
+        subtotal: q.items_total,
+        shipping: q.ship_amt,
+        tax: q.total / 11,
+        total: q.total,
+        total_aud: q.pricing.fx.to_aud(q.total, &currency),
+        net_aud: q.pricing.fx.to_aud(q.items_total, &currency),
         shipping_address: session["fulfillment_address"].as_object().map(|_| session["fulfillment_address"].clone()),
-        shipping_method: session["fulfillment_option_id"].as_str().map(str::to_string),
+        shipping_method: Some(q.selected.clone()),
         stripe_payment_intent: pi["id"].as_str().map(str::to_string),
-        stripe_session: Some(id.clone()),
+        stripe_session: Some(id.to_string()),
         channel: "agentic".into(),
         source: source.map(str::to_string),
-        items: lines
+        items: q
+            .lines
             .iter()
-            .map(|(_, l, _)| NewItem {
+            .map(|l| NewItem {
                 variant_id: l.variant.id,
                 sku: l.variant.sku.clone(),
                 title: l.title.clone(),
@@ -470,17 +540,21 @@ async fn acp_complete(
             .collect(),
         ..Default::default()
     };
+    // S1: what Stripe captured must equal what we priced.
+    if let Some(got) = pi["amount"].as_i64().filter(|a| *a != q.total) {
+        o.flags.push(format!("amount_mismatch:expected={},got={got}", q.total));
+    }
     let mut tx = st.db.begin().await?;
-    let (oid, number) = orders::create(&mut tx, &o, &AuditCtx::agent(&client)).await?;
+    let (oid, number) = orders::create(&mut tx, &o, &AuditCtx::agent(client)).await?;
     sqlx::query("UPDATE acp_sessions SET status = 'completed', order_id = $2, updated_at = now() WHERE id = $1")
-        .bind(&id)
+        .bind(id)
         .bind(oid)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
     st.invalidate();
-    orders::send_confirmation(&st, &o, number).await;
-    Ok(Json(render_session(&st, &id).await?).into_response())
+    orders::send_confirmation(st, &o, number).await;
+    Ok(Json(render_session(st, id).await?).into_response())
 }
 
 fn agent_name(ua: &str) -> &'static str {
@@ -499,7 +573,7 @@ fn agent_name(ua: &str) -> &'static str {
 }
 
 async fn acp_cancel(State(st): State<AppState>, Path(id): Path<String>) -> AppResult<Response> {
-    let r = sqlx::query("UPDATE acp_sessions SET status = 'canceled', updated_at = now() WHERE id = $1 AND status <> 'completed'")
+    let r = sqlx::query("UPDATE acp_sessions SET status = 'canceled', updated_at = now() WHERE id = $1 AND status NOT IN ('completed','in_progress')")
         .bind(&id)
         .execute(&st.db)
         .await?;
@@ -574,12 +648,20 @@ async fn call_tool(st: &AppState, name: &str, args: &Value) -> AppResult<Value> 
         }
         "check_stock" => {
             let skus: Vec<String> = args["skus"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            let rows: Vec<(String, i32)> = sqlx::query_as("SELECT sku, stock FROM variants WHERE sku = ANY($1)").bind(&skus).fetch_all(&st.db).await?;
+            let rows: Vec<(String, i32)> = sqlx::query_as(
+                "SELECT v.sku, v.stock FROM variants v JOIN products p ON p.id = v.product_id WHERE p.status = 'active' AND v.sku = ANY($1)",
+            )
+            .bind(&skus)
+            .fetch_all(&st.db)
+            .await?;
             Ok(json!({ "items": rows.iter().map(|r| json!({"sku": r.0, "stock": r.1, "in_stock": r.1 > 0})).collect::<Vec<_>>() }))
         }
         "create_checkout" => {
             let items: Vec<AcpItem> = serde_json::from_value(args["items"].clone())
                 .map_err(|_| AppError::bad("invalid_items", "items must be [{id, quantity}]"))?;
+            if items.is_empty() || items.len() > 50 {
+                return Err(AppError::bad("invalid_items", "items must have 1–50 entries"));
+            }
             let id = format!("cs_ss_{}", &random_token()[..24]);
             sqlx::query("INSERT INTO acp_sessions (id, currency, items, buyer, address) VALUES ($1,$2,$3,$4,$5)")
                 .bind(&id)
@@ -620,7 +702,18 @@ async fn mcp(State(st): State<AppState>, Json(req): Json<Value>) -> Response {
                     "structuredContent": v,
                     "isError": false
                 })),
-                Err(e) => Ok(json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true})),
+                Err(e) => {
+                    // Client errors carry a safe message; DB/internal errors must not leak their text.
+                    let text = match &e {
+                        AppError::BadRequest(_, m) | AppError::Unprocessable(_, m) | AppError::Conflict(_, m) => m.clone(),
+                        AppError::NotFound | AppError::Db(sqlx::Error::RowNotFound) => "Not found".into(),
+                        _ => {
+                            tracing::error!(error = %e, "mcp tool failed");
+                            "Something went wrong".into()
+                        }
+                    };
+                    Ok(json!({"content": [{"type": "text", "text": text}], "isError": true}))
+                }
             }
         }
         _ => Err((-32601, format!("Method not found: {method}"))),

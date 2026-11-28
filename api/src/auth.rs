@@ -174,8 +174,10 @@ impl FromRequestParts<AppState> for AdminUser {
         let (id, email, role, mfa_ok) = row.ok_or(AppError::NotFound)?;
         // Signed in but TOTP enrolment pending: only /me, /logout and /totp/* are reachable.
         let path = parts.uri.path();
+        // Exact match (path is relative to the /api/admin nest): `ends_with` let `/pages/me` etc. through.
         let enrol_paths = ["/me", "/logout", "/totp/setup", "/totp/verify"];
-        if !mfa_ok && !enrol_paths.iter().any(|p| path.ends_with(p)) {
+        let path = path.strip_prefix("/api/admin").unwrap_or(path);
+        if !mfa_ok && !enrol_paths.contains(&path) {
             return Err(AppError::ForbiddenCode("totp_enrollment_required", "Set up two-factor authentication to continue".into()));
         }
         Ok(Self { id, email, role, client: client_info(parts) })

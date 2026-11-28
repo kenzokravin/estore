@@ -1,6 +1,7 @@
 //! Refund requests (FINANCE.md): request → (auto-)approve → Stripe refund → ledger, commission
 //! reversal, optional restock, order status + timeline. Approval policy from `settings.finance`.
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -18,8 +19,94 @@ pub struct Requested {
     pub needs_approval: bool,
 }
 
+/// One explicit restock line: `qty` units of `variant_id` go back on the shelf.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestockLine {
+    pub variant_id: Uuid,
+    pub qty: i32,
+}
+
+/// What a processed refund puts back into stock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restock {
+    No,
+    /// Everything on the order not already restocked (full refunds only).
+    All,
+    Lines(Vec<RestockLine>),
+}
+
+/// `amount_aud` is the cumulative refunded value on the order including this request (S16: splitting a
+/// big refund into several under-limit ones must not dodge owner approval).
 pub fn needs_approval(amount_aud: i64, repeat_flag: bool, fin: &settings::Finance) -> bool {
     repeat_flag || amount_aud > fin.refund_auto_approve_max_aud
+}
+
+/// Cumulative AUD (this request + other approved/processed refunds on the same order) and repeat flag.
+pub async fn approval_basis(conn: &mut sqlx::PgConnection, id: Uuid) -> AppResult<(i64, bool)> {
+    let row: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT (r.amount_aud + COALESCE((SELECT sum(p.amount_aud) FROM refund_requests p
+                 WHERE p.order_id = r.order_id AND p.id <> r.id AND p.status IN ('approved','processed')), 0))::bigint,
+                r.repeat_flag
+         FROM refund_requests r WHERE r.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.ok_or(AppError::NotFound)
+}
+
+/// Does approving/processing refund `id` need the owner?
+pub async fn requires_owner(st: &AppState, id: Uuid) -> AppResult<bool> {
+    let fin = settings::finance(&st.db).await?;
+    let mut conn = st.db.acquire().await?;
+    let (cumulative, repeat) = approval_basis(&mut conn, id).await?;
+    Ok(needs_approval(cumulative, repeat, &fin))
+}
+
+/// Units to put back per variant: requested (`All` = everything sold), capped by sold minus already restocked.
+pub fn plan_restock(sold: &[(Uuid, i64)], done: &[(Uuid, i64)], want: &Restock) -> Vec<(Uuid, i64)> {
+    let mut out = vec![];
+    for (vid, sold_qty) in sold {
+        let wanted = match want {
+            Restock::No => 0,
+            Restock::All => *sold_qty,
+            Restock::Lines(lines) => lines.iter().filter(|l| l.variant_id == *vid).map(|l| l.qty.max(0) as i64).sum(),
+        };
+        let already: i64 = done.iter().filter(|d| d.0 == *vid).map(|d| d.1).sum();
+        let qty = wanted.min(sold_qty - already);
+        if qty > 0 {
+            out.push((*vid, qty));
+        }
+    }
+    out.sort_by_key(|l| l.0); // stable lock order on variants
+    out
+}
+
+/// Merge + validate requested restock lines against what the order actually sold.
+async fn validate_restock(conn: &mut sqlx::PgConnection, order_id: Uuid, lines: Vec<RestockLine>) -> AppResult<Vec<RestockLine>> {
+    let sold: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT variant_id, sum(qty)::bigint FROM order_items WHERE order_id = $1 AND variant_id IS NOT NULL GROUP BY variant_id",
+    )
+    .bind(order_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut merged: Vec<RestockLine> = vec![];
+    for l in lines.into_iter().filter(|l| l.qty != 0) {
+        if l.qty < 0 {
+            return Err(AppError::bad("invalid_restock", "Restock quantities must be positive"));
+        }
+        match merged.iter_mut().find(|m| m.variant_id == l.variant_id) {
+            Some(m) => m.qty += l.qty,
+            None => merged.push(l),
+        }
+    }
+    for m in &merged {
+        let max = sold.iter().find(|s| s.0 == m.variant_id).map(|s| s.1).unwrap_or(0);
+        if m.qty as i64 > max {
+            return Err(AppError::unprocessable("invalid_restock", "Restock lines must match items on the order"));
+        }
+    }
+    Ok(merged)
 }
 
 /// Create a pending refund request. `amount` in order currency; None = everything still refundable.
@@ -30,6 +117,7 @@ pub async fn request(
     amount: Option<i64>,
     reason: Option<&str>,
     restock: bool,
+    restock_items: Option<Vec<RestockLine>>,
     return_id: Option<Uuid>,
     ctx: &AuditCtx,
 ) -> AppResult<Requested> {
@@ -55,6 +143,21 @@ pub async fn request(
         return Err(AppError::unprocessable("already_refunded", "Nothing left to refund on this order"));
     }
     let amount = amount.unwrap_or(outstanding).clamp(1, outstanding);
+    // Restock follows explicit lines; "everything" only when this refund settles the order.
+    let restock_items = if restock {
+        match restock_items.filter(|l| !l.is_empty()) {
+            Some(lines) => Some(validate_restock(&mut tx, order_id, lines).await?),
+            None if amount < outstanding => {
+                return Err(AppError::unprocessable(
+                    "restock_items_required",
+                    "Choose which items go back into stock for a partial refund",
+                ));
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     let amount_aud = if total > 0 { ((amount as f64) * total_aud as f64 / total as f64).round() as i64 } else { 0 };
     let (prior,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM refund_requests r JOIN orders o ON o.id = r.order_id
@@ -66,8 +169,8 @@ pub async fn request(
     let repeat = customer_id.is_some() && prior >= fin.refund_repeat_threshold;
     let who = ctx.actor_email.clone().unwrap_or_else(|| ctx.actor_type.to_string());
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO refund_requests (order_id, return_id, amount, amount_aud, reason, restock, repeat_flag, requested_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+        "INSERT INTO refund_requests (order_id, return_id, amount, amount_aud, reason, restock, repeat_flag, requested_by, restock_items)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
     )
     .bind(order_id)
     .bind(return_id)
@@ -77,19 +180,21 @@ pub async fn request(
     .bind(restock)
     .bind(repeat)
     .bind(&who)
+    .bind(restock_items.as_ref().map(|l| json!(l)))
     .fetch_one(&mut *tx)
     .await?;
+    let (cumulative, _) = approval_basis(&mut tx, id).await?;
     orders::event(&mut tx, order_id, "refund_requested", json!({"amount": amount, "amount_aud": amount_aud, "repeat_flag": repeat}), ctx).await?;
     audit::record(&mut tx, ctx, "refund.request", "refund", Some(id.to_string()), None,
         Some(json!({"order_id": order_id, "amount": amount, "amount_aud": amount_aud, "repeat_flag": repeat}))).await?;
     tx.commit().await?;
-    Ok(Requested { id, needs_approval: needs_approval(amount_aud, repeat, &fin) })
+    Ok(Requested { id, needs_approval: needs_approval(cumulative, repeat, &fin) })
 }
 
 /// Approve + execute. Caller enforces who may approve.
 pub async fn process(st: &AppState, id: Uuid, ctx: &AuditCtx) -> AppResult<()> {
-    let (order_id, amount, amount_aud, restock, status): (Uuid, i64, i64, bool, String) =
-        sqlx::query_as("SELECT order_id, amount, amount_aud, restock, status FROM refund_requests WHERE id = $1")
+    let (order_id, amount, amount_aud, restock, restock_items, status): (Uuid, i64, i64, bool, Option<serde_json::Value>, String) =
+        sqlx::query_as("SELECT order_id, amount, amount_aud, restock, restock_items, status FROM refund_requests WHERE id = $1")
             .bind(id)
             .fetch_optional(&st.db)
             .await?
@@ -97,6 +202,11 @@ pub async fn process(st: &AppState, id: Uuid, ctx: &AuditCtx) -> AppResult<()> {
     if status != "pending" && status != "approved" {
         return Err(AppError::Conflict("already_decided", format!("This refund is already {status}")));
     }
+    let restock = match (restock, restock_items) {
+        (false, _) => Restock::No,
+        (true, None) => Restock::All,
+        (true, Some(v)) => Restock::Lines(serde_json::from_value(v).map_err(anyhow::Error::from)?),
+    };
     let (pi, number): (Option<String>, i64) = sqlx::query_as("SELECT stripe_payment_intent, number FROM orders WHERE id = $1")
         .bind(order_id)
         .fetch_one(&st.db)
@@ -121,7 +231,7 @@ pub async fn process(st: &AppState, id: Uuid, ctx: &AuditCtx) -> AppResult<()> {
     if r.rows_affected() == 0 {
         return Err(AppError::Conflict("already_decided", "This refund was decided concurrently".into()));
     }
-    apply_effects(&mut tx, order_id, number, amount, amount_aud, restock, &id.to_string(), ctx).await?;
+    apply_effects(&mut tx, order_id, number, amount, amount_aud, &restock, &id.to_string(), ctx).await?;
     audit::record(&mut tx, ctx, "refund.process", "refund", Some(id.to_string()), Some(json!({"status": status})),
         Some(json!({"status": "processed", "amount": amount, "stripe_refund": refund["id"]}))).await?;
     tx.commit().await?;
@@ -137,10 +247,12 @@ pub async fn apply_effects(
     number: i64,
     amount: i64,
     amount_aud: i64,
-    restock: bool,
+    restock: &Restock,
     source_id: &str,
     ctx: &AuditCtx,
 ) -> AppResult<()> {
+    // Serialise refunds on one order (status, commission and restock caps are read-then-write).
+    sqlx::query("SELECT id FROM orders WHERE id = $1 FOR UPDATE").bind(order_id).execute(&mut *tx).await?;
     ledger::post(tx, "refund", source_id, None, &format!("Refund #{number}"), &ledger::refund_lines(amount_aud)).await?;
     let (total, refunded): (i64, i64) = sqlx::query_as(
         "SELECT o.total, COALESCE((SELECT sum(amount) FROM refund_requests WHERE order_id = o.id AND status = 'processed'), 0)::bigint
@@ -163,23 +275,64 @@ pub async fn apply_effects(
         ledger::post(tx, "commission_reversal", &order_id.to_string(), None, &format!("Commission reversed #{number}"),
             &[(ledger::COMMISSION_PAYABLE, c), (ledger::COMMISSION, -c)]).await?;
     }
-    if restock {
-        let items: Vec<(Uuid, i32, i64)> = sqlx::query_as(
-            "SELECT variant_id, qty, COALESCE(unit_cost_aud, 0) FROM order_items WHERE order_id = $1 AND variant_id IS NOT NULL",
+    let mut restocked = vec![];
+    if *restock != Restock::No {
+        let sold: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+            "SELECT variant_id, sum(qty)::bigint, max(COALESCE(unit_cost_aud, 0))::bigint FROM order_items
+             WHERE order_id = $1 AND variant_id IS NOT NULL GROUP BY variant_id",
         )
         .bind(order_id)
         .fetch_all(&mut *tx)
         .await?;
+        let done: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT variant_id, sum(qty)::bigint FROM stock_movements
+             WHERE variant_id = ANY($1) AND reason = 'return' AND ref_type = 'order' AND ref_id = $2 GROUP BY variant_id",
+        )
+        .bind(sold.iter().map(|s| s.0).collect::<Vec<_>>())
+        .bind(number.to_string())
+        .fetch_all(&mut *tx)
+        .await?;
+        let plan = plan_restock(&sold.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), &done, restock);
         let mut value = 0i64;
-        for (vid, qty, cost) in items {
+        for (vid, qty) in plan {
+            let cost = sold.iter().find(|s| s.0 == vid).map(|s| s.2).unwrap_or(0);
             stock::apply(tx, Move {
-                variant_id: vid, qty, reason: "return", ref_type: Some("order"), ref_id: Some(number.to_string()),
+                variant_id: vid, qty: qty as i32, reason: "return", ref_type: Some("order"), ref_id: Some(number.to_string()),
                 unit_cost_aud: Some(cost), note: None, actor: ctx.actor_email.as_deref().unwrap_or(ctx.actor_type),
             }).await?;
-            value += cost * qty as i64;
+            value += cost * qty;
+            restocked.push(json!({"variant_id": vid, "qty": qty}));
         }
         ledger::post(tx, "restock", source_id, None, &format!("Restock #{number}"), &[(ledger::INVENTORY, value), (ledger::COGS, -value)]).await?;
     }
-    orders::event(tx, order_id, "refunded", json!({"amount": amount, "amount_aud": amount_aud, "status": new_status, "restock": restock}), ctx).await?;
+    orders::event(tx, order_id, "refunded", json!({"amount": amount, "amount_aud": amount_aud, "status": new_status, "restocked": restocked}), ctx).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_refund_restocks_only_listed_lines() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let sold = [(a, 3), (b, 2)];
+        let want = Restock::Lines(vec![RestockLine { variant_id: a, qty: 1 }]);
+        assert_eq!(plan_restock(&sold, &[], &want), vec![(a, 1)]);
+        // Never more than sold minus already restocked.
+        let want = Restock::Lines(vec![RestockLine { variant_id: a, qty: 5 }]);
+        assert_eq!(plan_restock(&sold, &[(a, 2)], &want), vec![(a, 1)]);
+        // All = remainder only, after an earlier partial restock.
+        assert_eq!(plan_restock(&sold, &[(a, 1)], &Restock::All), vec![(a, 2), (b, 2)]);
+        assert!(plan_restock(&sold, &[], &Restock::No).is_empty());
+        assert!(plan_restock(&sold, &[(a, 3), (b, 2)], &Restock::All).is_empty());
+    }
+
+    #[test]
+    fn approval_is_cumulative() {
+        let fin = settings::Finance { refund_auto_approve_max_aud: 10_000, ..Default::default() };
+        assert!(!needs_approval(9_000, false, &fin));
+        assert!(needs_approval(9_000 + 9_000, false, &fin));
+        assert!(needs_approval(1, true, &fin));
+    }
 }

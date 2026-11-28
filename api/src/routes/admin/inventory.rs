@@ -601,7 +601,15 @@ async fn receive_po(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uui
     let extras = freight + duty + other;
     let mut total_value = 0i64;
     let mut received = vec![];
-    for line in b.lines.iter().filter(|l| l.qty != 0) {
+    // Duplicate lines would each pass the outstanding check against the same snapshot (over-receive).
+    let mut lines: Vec<&ReceiveLine> = b.lines.iter().filter(|l| l.qty != 0).collect();
+    let mut seen = std::collections::HashSet::new();
+    if !lines.iter().all(|l| seen.insert(l.item_id)) {
+        return Err(AppError::bad("invalid_line", "Each PO line can appear once"));
+    }
+    // Lock variants in id order, like order creation, so concurrent receives/orders can't deadlock.
+    lines.sort_by_key(|l| items.iter().find(|i| i.0 == l.item_id).map(|i| i.1));
+    for line in lines {
         let Some(it) = items.iter().find(|i| i.0 == line.item_id) else {
             return Err(AppError::bad("invalid_line", "Unknown PO line"));
         };

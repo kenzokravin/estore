@@ -398,14 +398,14 @@ async fn ship_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uui
     tx.commit().await?;
 
     let track_url = if carrier.to_lowercase().contains("post") {
-        format!("https://auspost.com.au/mypost/track/details/{tracking}")
+        format!("https://auspost.com.au/mypost/track/details/{}", url::form_urlencoded::byte_serialize(tracking.as_bytes()).collect::<String>())
     } else {
         String::new()
     };
     let link = if track_url.is_empty() {
         String::new()
     } else {
-        format!("<p><a href=\"{track_url}\" style=\"color:#0a0a0a\">Track your parcel →</a></p>")
+        format!("<p><a href=\"{}\" style=\"color:#0a0a0a\">Track your parcel →</a></p>", html_escape(&track_url))
     };
     let inner = format!(
         "<h1 style=\"font-family:'Inter Tight',Arial;text-transform:uppercase;font-size:24px\">Order #{number} Shipped</h1>
@@ -488,6 +488,36 @@ struct OrderRefundBody {
     #[serde(default)]
     restock: bool,
     reason: Option<String>,
+    /// Required with `restock` on a partial refund: which units go back on the shelf.
+    restock_items: Option<Vec<RestockItemIn>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestockItemIn {
+    variant_id: Option<Uuid>,
+    order_item_id: Option<Uuid>,
+    qty: i32,
+}
+
+/// Admin restock lines (by variant or order line) → variant lines scoped to this order.
+async fn restock_lines(st: &AppState, order_id: Uuid, items: Option<Vec<RestockItemIn>>) -> AppResult<Option<Vec<refunds::RestockLine>>> {
+    let Some(items) = items.filter(|i| !i.is_empty()) else { return Ok(None) };
+    let lines: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as("SELECT id, variant_id FROM order_items WHERE order_id = $1")
+        .bind(order_id)
+        .fetch_all(&st.db)
+        .await?;
+    let mut out = vec![];
+    for it in items {
+        let vid = match (it.variant_id, it.order_item_id) {
+            (Some(v), _) => Some(v),
+            (None, Some(oi)) => lines.iter().find(|l| l.0 == oi).and_then(|l| l.1),
+            _ => None,
+        };
+        let vid = vid.ok_or_else(|| AppError::unprocessable("invalid_restock", "Restock lines must match items on the order"))?;
+        out.push(refunds::RestockLine { variant_id: vid, qty: it.qty });
+    }
+    Ok(Some(out))
 }
 
 /// Refund from the order page: creates a refund request; executes immediately unless it needs
@@ -500,7 +530,8 @@ async fn refund_order(
 ) -> AppResult<Json<Value>> {
     a.require(&["fulfilment"])?;
     let b = body.map(|b| b.0).unwrap_or_default();
-    let req = refunds::request(&st, id, b.amount, b.reason.as_deref(), b.restock, None, &a.ctx()).await?;
+    let lines = restock_lines(&st, id, b.restock_items).await?;
+    let req = refunds::request(&st, id, b.amount, b.reason.as_deref(), b.restock, lines, None, &a.ctx()).await?;
     if req.needs_approval && a.role != "owner" {
         return Ok(Json(json!({ "ok": true, "status": "pending", "refund_id": req.id, "needs_approval": true })));
     }

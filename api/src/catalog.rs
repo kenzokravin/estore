@@ -470,7 +470,7 @@ pub async fn render_shortcodes(db: &PgPool, html: &str) -> AppResult<String> {
                     (SELECT url FROM product_images WHERE product_id = p.id ORDER BY position LIMIT 1),
                     (SELECT alt FROM product_images WHERE product_id = p.id ORDER BY position LIMIT 1),
                     (SELECT min(price) FROM variants WHERE product_id = p.id)
-             FROM products p WHERE p.slug = $1",
+             FROM products p WHERE p.slug = $1 AND p.status = 'active'",
         )
         .bind(slug)
         .fetch_optional(db)
