@@ -4,9 +4,10 @@
 	import Star from './Star.svelte';
 	import Icon from './Icon.svelte';
 	import NewsletterForm from './NewsletterForm.svelte';
+	import PaymentMarks from './PaymentMarks.svelte';
 	import CurrencySwitcher from './CurrencySwitcher.svelte';
 
-	let { settings, currency }: { settings: PublicSettings; currency: string } = $props();
+	let { settings, currency, community = true }: { settings: PublicSettings; currency: string; community?: boolean } = $props();
 
 	const cols = [
 		{
@@ -34,7 +35,7 @@
 			links: [
 				['About', '/about'],
 				['Journal', '/journal'],
-				['Commercial Operators', '/operators'],
+				['Commercial Accounts', '/operators'],
 				['Affiliates', '/affiliates'],
 				['Privacy', '/legal/privacy'],
 				['Terms', '/legal/terms']
@@ -49,17 +50,18 @@
 		{ name: 'tiktok', label: 'TikTok', href: settings.socials.tiktok }
 	] as const);
 
-	const pay = ['Visa', 'Mastercard', 'Amex', 'Apple Pay', 'Google Pay', 'Afterpay', 'Link'];
 </script>
 
-<footer class="ft">
-	<div class="wrap top">
+<footer class="ft" class:flush={!community}>
+	<div class="wrap top" class:solo={!community}>
+		{#if community}
 		<section class="community" aria-labelledby="ft-community">
-			<p class="label"><Star /> Community</p>
+			<p class="label">Community</p>
 			<h2 id="ft-community">Join The Crew</h2>
 			<p class="lede">Field notes, first access to drops and 10% off your first order.</p>
 			<NewsletterForm source="footer" />
 		</section>
+		{/if}
 
 		<div class="cols">
 			{#each cols as c (c.title)}
@@ -83,14 +85,13 @@
 				</li>
 			{/each}
 		</ul>
-		<ul class="pay" aria-label="Payment methods">
-			{#each pay as p (p)}<li>{p}</li>{/each}
-		</ul>
+		<PaymentMarks />
 	</div>
 
 	<div class="wrap bottom">
 		<div class="mark"><Logo /></div>
 		<div class="legal">
+			<span class="star" aria-hidden="true"><Star /></span>
 			<span>© {new Date().getFullYear()} Southstar</span>
 			<span>ABN {settings.abn}</span>
 			<CurrencySwitcher value={currency} id="cur-ft" />
@@ -113,8 +114,17 @@
 		font-size: clamp(32px, 4vw, 56px);
 		margin: 14px 0 12px;
 	}
-	.community .label :global(svg) {
+	.ft.flush {
+		margin-top: 0;
+		border-top: 0;
+	}
+	.top.solo {
+		grid-template-columns: 1fr;
+	}
+	.star {
 		color: var(--accent);
+		font-size: 12px;
+		margin-right: -12px;
 	}
 	.lede {
 		color: var(--grey-2);
@@ -131,8 +141,7 @@
 		margin-bottom: 18px;
 	}
 	.cols ul,
-	.social,
-	.pay {
+	.social {
 		list-style: none;
 		margin: 0;
 		padding: 0;
@@ -171,38 +180,25 @@
 	.social a:hover {
 		color: var(--accent);
 	}
-	.pay {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.pay li {
-		font-family: var(--font-mono);
-		font-size: 10px;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		padding: 5px 8px;
-		border: var(--rule);
-		color: var(--grey-2);
-	}
 	.bottom {
 		padding-block: 24px 32px;
 		border-top: var(--rule);
 	}
 	.mark {
-		height: clamp(36px, 8.6vw, 132px);
-		margin-bottom: 24px;
+		margin-bottom: clamp(20px, 3vw, 32px);
 	}
 	.mark :global(svg) {
+		display: block;
 		width: 100%;
-		height: 100%;
+		height: auto;
 	}
 	.legal {
 		display: flex;
 		gap: 24px;
 		flex-wrap: wrap;
 		align-items: center;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;

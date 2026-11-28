@@ -7,7 +7,7 @@
 	import CurrencySwitcher from './CurrencySwitcher.svelte';
 	import type { ActiveSale } from '$lib/types';
 
-	let { currency, overlay = false, sale = null }: { currency: string; overlay?: boolean; sale?: ActiveSale | null } = $props();
+	let { currency, sale = null }: { currency: string; sale?: ActiveSale | null } = $props();
 
 	const BANNER_KEY = 'ss_banner_dismissed';
 	let bannerHidden = $state(false);
@@ -27,13 +27,10 @@
 		}
 	}
 
-	let scrolled = $state(false);
 	let menu = $state(false);
 	let search = $state(false);
 	let q = $state('');
 	let searchInput = $state<HTMLInputElement | null>(null);
-
-	const solid = $derived(!overlay || scrolled || menu || search);
 
 	const base = [
 		{ href: '/shop', label: 'Shop', sale: false },
@@ -44,13 +41,6 @@
 	const nav = $derived(sale?.live ? [{ href: '/sale', label: 'Sale', sale: true }, ...base] : base);
 
 	const active = (href: string) => page.url.pathname === href || page.url.pathname.startsWith(href + '/');
-
-	$effect(() => {
-		const onScroll = () => (scrolled = window.scrollY > 24);
-		onScroll();
-		window.addEventListener('scroll', onScroll, { passive: true });
-		return () => window.removeEventListener('scroll', onScroll);
-	});
 
 	$effect(() => {
 		// close menus on navigation
@@ -70,7 +60,7 @@
 	}
 </script>
 
-<header class="hdr" class:solid class:overlay>
+<header class="hdr">
 	{#if sale?.live && sale.banner_text && !bannerHidden}
 		<div class="banner" role="region" aria-label="Sale announcement">
 			<a href="/sale">{sale.banner_text} <span class="shop">Shop The Sale</span></a>
@@ -113,7 +103,7 @@
 		<nav class="drawer" aria-label="Mobile">
 			{#each nav as n (n.href)}<a href={n.href} class:sale={n.sale}>{n.label}</a>{/each}
 			<a href="/account">Account</a>
-			<a href="/operators">Commercial Operators</a>
+			<a href="/operators">Commercial Accounts</a>
 			<div class="drawer-cur"><span class="label">Currency</span><CurrencySwitcher value={currency} id="cur-mob" /></div>
 		</nav>
 	{/if}
@@ -126,20 +116,7 @@
 		z-index: 50;
 		color: var(--ink);
 		background: var(--white);
-		border-bottom: var(--rule);
-		transition:
-			background var(--dur) var(--ease),
-			color var(--dur) var(--ease),
-			border-color var(--dur) var(--ease);
-	}
-	.hdr.overlay {
-		position: fixed;
-		inset: 0 0 auto 0;
-	}
-	.hdr.overlay:not(.solid) {
-		background: transparent;
-		color: var(--white);
-		border-color: transparent;
+		border-bottom: 1px solid var(--grey-3);
 	}
 	.bar {
 		height: var(--header-h);
@@ -165,9 +142,11 @@
 		gap: 32px;
 	}
 	.nav a {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 12px;
-		letter-spacing: 0.1em;
+		font-weight: 500;
+		letter-spacing: 0.12em;
 		text-transform: uppercase;
 		position: relative;
 		padding: 6px 0;
@@ -189,8 +168,7 @@
 		transform: scaleX(1);
 	}
 	.nav a.sale,
-	.drawer a.sale,
-	.hdr.overlay:not(.solid) .nav a.sale {
+	.drawer a.sale {
 		color: var(--accent);
 	}
 	.banner {
@@ -203,7 +181,8 @@
 		position: relative;
 		background: var(--accent);
 		color: var(--white);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -256,7 +235,8 @@
 		border-radius: 9px;
 		background: var(--accent);
 		color: var(--white);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 10px;
 		line-height: 17px;
 		text-align: center;

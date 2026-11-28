@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Seo from '$lib/components/Seo.svelte';
-	import Star from '$lib/components/Star.svelte';
 	import { cart } from '$lib/cart.svelte';
 
 	let { data } = $props();
@@ -16,7 +15,6 @@
 
 <section class="wrap done">
 	{#if ok}
-		<span class="star"><Star /></span>
 		<p class="label">Order {data.order_number ?? ''}</p>
 		<h1>Thanks — You’re<br />All Set</h1>
 		<p class="lede">A receipt is on its way to your inbox. We’ll email tracking as soon as it ships.</p>
@@ -39,10 +37,6 @@
 		display: grid;
 		gap: 20px;
 		justify-items: start;
-	}
-	.star {
-		color: var(--accent);
-		font-size: 40px;
 	}
 	h1 {
 		font-size: clamp(44px, 8vw, 112px);

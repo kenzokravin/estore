@@ -9,7 +9,6 @@
 	import { trackVisit } from '$lib/attribution';
 
 	let { data, children } = $props();
-	const overlay = $derived(page.url.pathname === '/');
 
 	onMount(() => {
 		trackVisit(page.url);
@@ -18,9 +17,9 @@
 </script>
 
 <a class="skip" href="#main">Skip To Content</a>
-<Header currency={data.currency} {overlay} sale={data.sale} />
+<Header currency={data.currency} sale={data.sale} />
 <main id="main">{@render children()}</main>
-<Footer settings={data.settings} currency={data.currency} />
+<Footer settings={data.settings} currency={data.currency} community={page.url.pathname !== '/'} />
 <CartDrawer />
 <NewsletterPopup />
 
@@ -33,7 +32,8 @@
 		background: var(--ink);
 		color: var(--white);
 		padding: 10px 14px;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 12px;
 		transition: top var(--dur-fast) var(--ease);
 	}

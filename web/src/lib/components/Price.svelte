@@ -14,7 +14,8 @@
 
 <style>
 	.price {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		display: inline-flex;
 		align-items: baseline;
 		gap: 8px;

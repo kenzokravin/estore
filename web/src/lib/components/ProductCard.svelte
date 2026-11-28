@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { ProductSummary } from '$lib/types';
 	import Price from './Price.svelte';
-	import Star from './Star.svelte';
 
 	let { product, eager = false }: { product: ProductSummary; eager?: boolean } = $props();
 	const sale = $derived(product.badges.includes('sale') || (!!product.compare_at && product.compare_at.amount > product.price.amount));
@@ -38,7 +37,6 @@
 			{#if sale}<span class="tag sale">Sale</span>{/if}
 			{#if isNew}<span class="tag">New</span>{/if}
 		</div>
-		{#if product.featured}<span class="feat" title="Southstar Pick"><Star label="Southstar Pick" /></span>{/if}
 	</div>
 	<div class="meta">
 		<div>
@@ -91,7 +89,8 @@
 		gap: 6px;
 	}
 	.tag {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 10px;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
@@ -102,14 +101,6 @@
 	.tag.sale {
 		background: var(--accent);
 		color: var(--white);
-	}
-	.feat {
-		position: absolute;
-		top: 12px;
-		right: 12px;
-		color: var(--accent);
-		font-size: 16px;
-		line-height: 1;
 	}
 	.meta {
 		display: flex;
@@ -125,5 +116,12 @@
 	}
 	.label {
 		margin: 0;
+	}
+	@media (max-width: 600px) {
+		.meta {
+			flex-direction: column;
+			gap: 6px;
+			padding-top: 12px;
+		}
 	}
 </style>

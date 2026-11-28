@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Seo from '$lib/components/Seo.svelte';
-	import Star from '$lib/components/Star.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 
 	let { data } = $props();
@@ -16,7 +15,7 @@
 <Seo title="About" description={page?.seo.description ?? 'Southstar makes clothing and gear for people who live by the water.'} image="/placeholders/placeholder1.jpg" />
 
 <section class="intro wrap">
-	<p class="label"><span class="acc"><Star /></span> About</p>
+	<p class="label">About</p>
 	<h1>Steer By<br />The Southern Cross</h1>
 </section>
 
@@ -49,9 +48,6 @@
 	}
 	.intro .label {
 		margin-bottom: 20px;
-	}
-	.acc {
-		color: var(--accent);
 	}
 	.intro h1 {
 		font-size: clamp(44px, 9vw, 140px);

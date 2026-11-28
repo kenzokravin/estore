@@ -2,7 +2,6 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import PageHead from '$lib/components/PageHead.svelte';
 	import ProductGrid from '$lib/components/ProductGrid.svelte';
-	import Star from '$lib/components/Star.svelte';
 
 	let { data } = $props();
 	const ends = $derived(
@@ -15,7 +14,7 @@
 <Seo title="Sale" description="Southstar sale — technical coastal apparel and gear, reduced for a limited time." canonical="/sale" noindex={!data.active.live} />
 
 <PageHead kicker="Limited Time" title="Sale" lede={data.active.live ? (data.active.banner_text ?? null) : 'No sale is running right now.'}>
-	{#if ends}<p class="ends label"><span class="star"><Star /></span> Ends {ends} AEST</p>{/if}
+	{#if ends}<p class="ends label">Ends {ends} AEST</p>{/if}
 </PageHead>
 
 <div class="wrap">
@@ -30,9 +29,6 @@
 <style>
 	.ends {
 		margin-top: 20px;
-		color: var(--accent);
-	}
-	.star {
 		color: var(--accent);
 	}
 	.bar {

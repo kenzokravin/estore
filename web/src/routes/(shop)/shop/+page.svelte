@@ -76,7 +76,8 @@
 		padding: 0 14px;
 		border: var(--rule);
 		background: var(--white);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -104,7 +105,8 @@
 		border: var(--rule);
 		background: var(--white);
 		padding: 0 10px;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;

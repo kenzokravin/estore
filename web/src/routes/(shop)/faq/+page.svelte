@@ -59,7 +59,8 @@
 	}
 	summary::after {
 		content: '+';
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 	}
 	details[open] summary::after {
 		content: '−';

@@ -195,7 +195,8 @@
 		height: 44px;
 		text-align: center;
 		border: var(--rule);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 	}
 	.grid input:disabled {
 		background: var(--grey-1);

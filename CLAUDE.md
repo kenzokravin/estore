@@ -29,7 +29,7 @@ cd api && cargo clippy -- -D warnings && cargo test
 
 ## Rules
 
-- **Design**: white-first. Tokens live in `web/src/app.css` (`--ink`, `--white`, `--grey-1`, `--grey-2`, `--accent #FF4F1F`). Accent only for star, sale, focus, cart badge. Fonts: Inter Tight (headings, uppercase, tight tracking), Inter (body), JetBrains Mono (labels/prices/specs/SKUs). Self-hosted via `@fontsource-variable/*` npm packages (bundled to `/_app/immutable`).
+- **Design**: white-first. Tokens live in `web/src/app.css` (`--ink`, `--white`, `--grey-1`, `--grey-2`, `--accent #FF4F1F`). Accent only for star, sale, focus, cart badge. Fonts: sans only — Inter Tight (headings, uppercase, tight tracking), Inter (body; labels/prices/specs/SKUs use Inter with `font-variant-numeric: tabular-nums` + uppercase tracking). No monospace. Self-hosted via `@fontsource-variable/*` npm packages (bundled to `/_app/immutable`).
 - **Motion < 300ms**. Use `--dur-fast 150ms` / `--dur 200ms` / `--dur-slow 250ms`. Never exceed 300ms. Honour `prefers-reduced-motion`.
 - **Logos**: `web/src/lib/components/Logo.svelte` and `Star.svelte` inline SVG with `fill="currentColor"`. Don't use the raw black SVG files on dark backgrounds.
 - **SEO**: every route sets `<svelte:head>` via `Seo.svelte` (title, description, canonical, OG, Twitter, JSON-LD). Products → `Product`/`Offer`; posts → `BlogPosting`. SSR always on for public routes. Images need `alt`, `width`, `height`.

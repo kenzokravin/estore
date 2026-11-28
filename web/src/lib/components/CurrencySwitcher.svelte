@@ -24,7 +24,8 @@
 		background: transparent;
 		border: 0;
 		padding: 4px 14px 4px 0;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		letter-spacing: 0.08em;
 		color: inherit;

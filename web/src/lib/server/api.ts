@@ -1,5 +1,4 @@
 import { env } from '$env/dynamic/private';
-import { dev } from '$app/environment';
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { fallback } from '$lib/fallback';
 import type {
@@ -71,9 +70,9 @@ export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
 			withFallback<List<PostSummary>>(() => get('/api/posts', p), () => fallback.posts()).then((r) => r ?? { items: [], total: 0 }),
 		post: (slug: string) => withFallback<Post>(() => get(`/api/posts/${encodeURIComponent(slug)}`), () => fallback.post(slug)),
 		page: (slug: string) => withFallback<Page>(() => get(`/api/pages/${encodeURIComponent(slug)}`), () => fallback.page(slug)),
-		// Offline: a live demo sale only in dev, never fake a sale in production.
+		// A sale is only ever live when the api says so. Offline → no sale, never a mock one.
 		activeSale: () =>
-			withFallback<ActiveSale>(() => get('/api/sales/active'), () => (dev ? fallback.activeSale() : null)).then(
+			withFallback<ActiveSale>(() => get('/api/sales/active'), () => null).then(
 				(r) => r ?? { live: false, banner_text: null, slug: null, ends_at: null }
 			),
 		settings: () =>

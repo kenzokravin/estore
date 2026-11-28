@@ -82,10 +82,9 @@ const SEEDS: Seed[] = [
 		title: 'Harbour Shirt',
 		subtitle: 'Jersey Oxford · Short Sleeve',
 		aud: 7995,
-		compare: 9995,
 		images: [img(2, 'Man in a grey short-sleeve shirt standing at the bow of a sailboat'), img(1, 'Harbour shirt on deck')],
 		featured: true,
-		badges: ['sale'],
+		badges: [],
 		collections: ['sailing', 'all'],
 		options: [
 			{ name: 'Size', values: ['S', 'M', 'L', 'XL'] },
@@ -335,9 +334,6 @@ export const fallback = {
 	},
 	page(slug: string): Page | null {
 		return PAGES[slug] ?? null;
-	},
-	activeSale() {
-		return { live: true, banner_text: 'Black Friday — 20% Off Everything. Ends Monday.', slug: 'black-friday', ends_at: new Date(Date.now() + 3 * 864e5).toISOString() };
 	},
 	settings(cur: string): PublicSettings {
 		return {

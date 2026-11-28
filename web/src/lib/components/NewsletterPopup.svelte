@@ -3,7 +3,6 @@
 	import { fade, fly } from 'svelte/transition';
 	import { isExcluded, markDismissed, shouldShowPopup } from '$lib/newsletter';
 	import NewsletterForm from './NewsletterForm.svelte';
-	import Star from './Star.svelte';
 	import Icon from './Icon.svelte';
 
 	let open = $state(false);
@@ -62,7 +61,7 @@
 			<img src="/placeholders/placeholder2.jpg" alt="" width="800" height="600" loading="lazy" />
 		</div>
 		<div class="body">
-			<p class="label"><span class="star"><Star /></span> Southstar Community</p>
+			<p class="label">Southstar Community</p>
 			<h2 id="pop-title">10% Off Your First Order</h2>
 			<p class="lede">Join the crew for field notes, early access to new drops and a welcome code.</p>
 			<NewsletterForm source="popup" />
@@ -96,9 +95,6 @@
 	}
 	.body {
 		padding: clamp(24px, 4vw, 48px);
-	}
-	.star {
-		color: var(--accent);
 	}
 	h2 {
 		font-size: clamp(28px, 3.4vw, 44px);

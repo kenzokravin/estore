@@ -63,7 +63,8 @@
 		height: 52px;
 		border: 0;
 		background: transparent;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 13px;
 		letter-spacing: 0.04em;
 		padding: 0;
@@ -90,7 +91,8 @@
 		margin: 8px 0 0;
 	}
 	.done {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 13px;
 		padding: 16px 0;
 		border-bottom: 1px solid currentColor;

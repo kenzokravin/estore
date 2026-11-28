@@ -2,7 +2,6 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import Price from '$lib/components/Price.svelte';
 	import SpecTable from '$lib/components/SpecTable.svelte';
-	import Star from '$lib/components/Star.svelte';
 	import ProductGrid from '$lib/components/ProductGrid.svelte';
 	import { cart } from '$lib/cart.svelte';
 	import { SITE, abs } from '$lib/site';
@@ -121,7 +120,6 @@
 		<aside class="info">
 			<div class="sticky">
 				<div class="title">
-					{#if p.featured}<p class="label pick"><Star /> Southstar Pick</p>{/if}
 					<h1>{p.title}</h1>
 					{#if p.subtitle}<p class="label">{p.subtitle}</p>{/if}
 				</div>
@@ -232,10 +230,6 @@
 		font-size: clamp(32px, 3.6vw, 56px);
 		margin-bottom: 10px;
 	}
-	.pick {
-		color: var(--accent);
-		margin-bottom: 12px;
-	}
 	.opt {
 		border: 0;
 		margin: 0;
@@ -261,7 +255,8 @@
 		display: grid;
 		place-items: center;
 		border: var(--rule);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 12px;
 		cursor: pointer;
 		transition:
@@ -318,7 +313,8 @@
 		list-style: none;
 		cursor: pointer;
 		padding: 16px 0;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 12px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;

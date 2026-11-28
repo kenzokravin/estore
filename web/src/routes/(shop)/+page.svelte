@@ -1,10 +1,6 @@
 <script lang="ts">
 	import Seo from '$lib/components/Seo.svelte';
-	import Logo from '$lib/components/Logo.svelte';
-	import Star from '$lib/components/Star.svelte';
 	import Icon from '$lib/components/Icon.svelte';
-	import ProductGrid from '$lib/components/ProductGrid.svelte';
-	import PostCard from '$lib/components/PostCard.svelte';
 	import NewsletterForm from '$lib/components/NewsletterForm.svelte';
 	import { SITE, abs } from '$lib/site';
 
@@ -31,266 +27,260 @@
 			}
 		}
 	]);
+
+	type Tile = { href: string; kicker: string; title: string; src: string; w: number; h: number; alt: string; pos: string };
+	const P1 = { src: '/placeholders/placeholder1.jpg', w: 800, h: 533 };
+	const P2 = { src: '/placeholders/placeholder2.jpg', w: 800, h: 600 };
+	const P3 = { src: '/placeholders/placeholder3.jpg', w: 3008, h: 2008 };
+
+	const duo: Tile[] = [
+		{ href: '/collections/fishing', kicker: 'Collection', title: 'Fishing', ...P2, alt: 'Man in a short-sleeve shirt at the bow of a boat', pos: '40% 50%' },
+		{ href: '/collections/sailing', kicker: 'Collection', title: 'Sailing', ...P1, alt: 'Two people relaxing on the deck of a yacht', pos: '62% 50%' }
+	];
+	const trio: Tile[] = [
+		{ href: '/collections/gear', kicker: 'Collection', title: 'Gear', ...P1, alt: 'Man in a white polo seated on a yacht deck', pos: '18% 50%' },
+		{ href: '/shop', kicker: 'Everything', title: 'Shop All', ...P2, alt: 'White sail against a clear sky', pos: '88% 40%' },
+		{ href: '/operators', kicker: 'For Operators', title: 'Commercial Accounts', ...P3, alt: 'Calm water off the stern of a boat', pos: '92% 55%' }
+	];
 </script>
 
 <Seo {jsonld} canonical="/" />
 
 <section class="hero" aria-labelledby="hero-title">
 	<img
-		class="hero-img"
-		src="/placeholders/placeholder3.jpg"
+		class="cover"
+		src={P3.src}
 		alt="Angler with arms outstretched on a boat over calm blue water"
-		width="3008"
-		height="2008"
+		width={P3.w}
+		height={P3.h}
 		fetchpriority="high"
 		decoding="async"
+		style="object-position: 50% 42%"
 	/>
-	<div class="hero-shade" aria-hidden="true"></div>
-	<div class="hero-inner wrap">
-		<p class="label hero-kicker"><span class="star"><Star /></span> SS/26 — Offshore Collection</p>
-		<h1 id="hero-title"><span class="visually-hidden">Southstar — </span>Built For The Salt</h1>
-		<div class="hero-cta">
-			<a class="btn light" href="/shop">Shop Now <Icon name="arrow" size={16} /></a>
-			<a class="btn ghost-light" href="/collections/fishing">Fishing</a>
+	<div class="shade" aria-hidden="true"></div>
+	<div class="hero-inner">
+		<p class="kicker">SS/26 — Offshore</p>
+		<h1 id="hero-title"><span class="visually-hidden">Southstar — </span>Built For<br />The Salt</h1>
+		<a class="btn light" href="/shop">Shop Now <Icon name="arrow" size={16} /></a>
+	</div>
+</section>
+
+<nav class="blocks" aria-label="Explore">
+	<div class="row duo">
+		{#each duo as t (t.href)}
+			<a class="tile" href={t.href}>
+				<img class="cover" src={t.src} alt={t.alt} width={t.w} height={t.h} loading="lazy" decoding="async" style="object-position: {t.pos}" />
+				<span class="shade" aria-hidden="true"></span>
+				<span class="cap"><span class="kicker">{t.kicker}</span><span class="t">{t.title}</span></span>
+			</a>
+		{/each}
+	</div>
+
+	<a class="tile wide" href="/journal">
+		<img class="cover" src={P3.src} alt="Arms outstretched over open water" width={P3.w} height={P3.h} loading="lazy" decoding="async" style="object-position: 50% 80%; scale: 1.5; transform-origin: 78% 70%" />
+		<span class="shade" aria-hidden="true"></span>
+		<span class="cap">
+			<span class="kicker">{data.latest ? `Journal — ${data.latest.title}` : 'Journal'}</span>
+			<span class="t">Field Notes</span>
+		</span>
+	</a>
+
+	<div class="row trio">
+		{#each trio as t (t.href)}
+			<a class="tile" href={t.href}>
+				<img class="cover" src={t.src} alt={t.alt} width={t.w} height={t.h} loading="lazy" decoding="async" style="object-position: {t.pos}" />
+				<span class="shade" aria-hidden="true"></span>
+				<span class="cap"><span class="kicker">{t.kicker}</span><span class="t">{t.title}</span></span>
+			</a>
+		{/each}
+	</div>
+</nav>
+
+<section class="crew" aria-labelledby="crew-title">
+	<div class="crew-inner wrap">
+		<h2 id="crew-title">Join<br />The Crew</h2>
+		<div class="crew-form">
+			<p>Field notes, early access to drops and 10% off your first order.</p>
+			<NewsletterForm source="home" tone="dark" />
 		</div>
 	</div>
-	<div class="hero-mark wrap" aria-hidden="true"><Logo /></div>
-</section>
-
-<section class="section wrap" aria-labelledby="featured-title">
-	<header class="sec-head">
-		<div>
-			<p class="label">01 — Featured</p>
-			<h2 id="featured-title">Southstar Picks</h2>
-		</div>
-		<a class="more" href="/shop">View All <Icon name="arrow" size={16} /></a>
-	</header>
-	<ProductGrid products={data.featured} />
-</section>
-
-<section class="split" aria-labelledby="split-title">
-	<div class="split-img">
-		<img src="/placeholders/placeholder1.jpg" alt="Two people relaxing on the deck of a yacht" width="800" height="533" loading="lazy" />
-	</div>
-	<div class="split-body">
-		<p class="label">02 — Collection</p>
-		<h2 id="split-title">Coastal Essentials</h2>
-		<p>Clean, quiet pieces for days on deck and nights at the marina. Organic cotton, recycled fabrics, nothing you don't need.</p>
-		<a class="btn" href="/collections/sailing">Shop Sailing</a>
-	</div>
-</section>
-
-{#if data.posts.length}
-	<section class="section wrap" aria-labelledby="journal-title">
-		<header class="sec-head">
-			<div>
-				<p class="label">03 — Journal</p>
-				<h2 id="journal-title">Field Notes</h2>
-			</div>
-			<a class="more" href="/journal">Read The Journal <Icon name="arrow" size={16} /></a>
-		</header>
-		<ul class="posts">
-			{#each data.posts as p (p.slug)}<li><PostCard post={p} /></li>{/each}
-		</ul>
-	</section>
-{/if}
-
-<section class="ops" aria-labelledby="ops-title">
-	<div class="wrap ops-inner">
-		<p class="label">04 — Commercial</p>
-		<h2 id="ops-title">Running A Charter?</h2>
-		<p>Contract pricing, bulk ordering and invoice terms for charter, tour and marine operators.</p>
-		<a class="btn light" href="/operators">Commercial Accounts <Icon name="arrow" size={16} /></a>
-	</div>
-</section>
-
-<section class="section wrap community" aria-labelledby="community-title">
-	<div class="community-star" aria-hidden="true"><Star /></div>
-	<p class="label">05 — Community</p>
-	<h2 id="community-title">Join The Crew</h2>
-	<p class="lede">Field notes, early access and 10% off your first order.</p>
-	<div class="community-form"><NewsletterForm source="home" /></div>
 </section>
 
 <style>
-	.hero {
-		position: relative;
-		height: 100svh;
-		min-height: 560px;
-		color: var(--white);
-		overflow: hidden;
-		background: #1d3c55;
-	}
-	.hero-img {
+	.cover {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		object-position: 50% 40%;
 	}
-	.hero-shade {
+	.shade {
 		position: absolute;
 		inset: 0;
-		background:
-			linear-gradient(180deg, rgb(10 10 10 / 0.35) 0%, transparent 22%),
-			linear-gradient(0deg, rgb(10 10 10 / 0.55) 0%, transparent 55%);
+		background: linear-gradient(0deg, rgb(10 10 10 / 0.55) 0%, rgb(10 10 10 / 0.18) 38%, transparent 62%);
+		pointer-events: none;
+	}
+	.kicker {
+		display: block;
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.14em;
+		text-transform: uppercase;
+		color: rgb(255 255 255 / 0.85);
+		margin: 0 0 14px;
+	}
+
+	/* Hero fills the viewport below the solid header */
+	.hero {
+		position: relative;
+		height: calc(100svh - var(--header-h));
+		min-height: 520px;
+		max-height: 1100px;
+		overflow: hidden;
+		color: var(--white);
+		background: #1d3c55;
 	}
 	.hero-inner {
 		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: clamp(120px, 22vh, 220px);
+		left: var(--gutter);
+		right: var(--gutter);
+		bottom: clamp(32px, 6vw, 72px);
 	}
-	.hero-kicker {
-		color: rgb(255 255 255 / 0.85);
-		margin-bottom: 18px;
-	}
-	.star {
-		color: var(--accent);
+	.hero .shade {
+		background:
+			linear-gradient(0deg, rgb(10 10 10 / 0.6) 0%, rgb(10 10 10 / 0.25) 45%, transparent 70%),
+			linear-gradient(90deg, rgb(10 10 10 / 0.25) 0%, transparent 55%);
 	}
 	.hero h1 {
-		max-width: 10ch;
-		font-size: clamp(48px, 9vw, 148px);
-		line-height: 0.88;
-	}
-	.hero-cta {
-		display: flex;
-		gap: 10px;
-		margin-top: 32px;
-		flex-wrap: wrap;
-	}
-	:global(.btn.ghost-light) {
-		background: transparent;
-		color: var(--white);
-		border-color: rgb(255 255 255 / 0.7);
-	}
-	:global(.btn.ghost-light:hover) {
-		background: var(--white);
-		color: var(--ink);
-	}
-	.hero-mark {
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 28px;
-		height: clamp(18px, 2.4vw, 32px);
+		font-size: clamp(56px, 11vw, 184px);
+		line-height: 0.86;
+		letter-spacing: -0.035em;
+		margin-bottom: clamp(24px, 3vw, 40px);
 	}
 
-	.sec-head {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-end;
-		gap: 24px;
-		margin-bottom: clamp(28px, 4vw, 48px);
-		padding-bottom: 20px;
-		border-bottom: var(--rule-ink);
+	/* Hard-edged campaign grid: 1px hairline seams, no radius, no shadow */
+	.blocks {
+		display: grid;
+		gap: 1px;
+		background: var(--white);
+		border-top: 1px solid var(--white);
 	}
-	.sec-head .label {
-		margin-bottom: 12px;
+	.row {
+		display: grid;
+		gap: 1px;
 	}
-	.more {
-		display: inline-flex;
-		gap: 8px;
-		align-items: center;
-		font-family: var(--font-mono);
-		font-size: 12px;
-		letter-spacing: 0.08em;
+	.duo {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.trio {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.tile {
+		position: relative;
+		display: block;
+		overflow: hidden;
+		background: #1d3c55;
+		color: var(--white);
+	}
+	.duo .tile {
+		height: clamp(480px, 58vw, 92svh);
+	}
+	.trio .tile {
+		aspect-ratio: 3 / 4;
+	}
+	.tile.wide {
+		height: clamp(420px, 44vw, 760px);
+	}
+	.tile .cover {
+		transition: transform var(--dur-slow) var(--ease);
+	}
+	@media (hover: hover) {
+		.tile:hover .cover {
+			transform: scale(1.03);
+		}
+	}
+	.cap {
+		position: absolute;
+		left: clamp(20px, 3vw, 40px);
+		right: clamp(20px, 3vw, 40px);
+		bottom: clamp(20px, 3vw, 40px);
+	}
+	.cap .t {
+		display: block;
+		font-family: var(--font-head);
+		font-weight: 600;
 		text-transform: uppercase;
+		letter-spacing: -0.03em;
+		line-height: 0.88;
+		font-size: clamp(44px, 6.4vw, 104px);
+	}
+	.trio .cap .t {
+		font-size: clamp(36px, 3.8vw, 64px);
+	}
+	.wide .cap .t {
+		font-size: clamp(52px, 9vw, 152px);
+	}
+	.cap .kicker {
+		margin-bottom: 12px;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.more :global(svg) {
-		transition: transform var(--dur) var(--ease);
-	}
-	.more:hover :global(svg) {
-		transform: translateX(4px);
+	.tile:focus-visible {
+		outline-offset: -4px;
+		outline-color: var(--white);
 	}
 
-	.split {
-		display: grid;
-		grid-template-columns: 1.3fr 1fr;
-		background: var(--grey-1);
-	}
-	.split-img img {
-		width: 100%;
-		height: 100%;
-		min-height: 420px;
-		object-fit: cover;
-	}
-	.split-body {
-		padding: clamp(40px, 6vw, 96px);
-		align-self: center;
-		max-width: 560px;
-	}
-	.split-body h2 {
-		margin: 14px 0 20px;
-	}
-	.split-body p:not(.label) {
-		color: #3a3a38;
-		margin-bottom: 28px;
-	}
-
-	.posts {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 24px;
-	}
-
-	.ops {
+	/* Community: solid ink block, big type */
+	.crew {
 		background: var(--ink);
 		color: var(--white);
+		border-top: 1px solid var(--white);
 	}
-	.ops-inner {
-		padding-block: clamp(64px, 9vw, 120px);
+	.crew-inner {
 		display: grid;
-		gap: 18px;
-		justify-items: start;
+		grid-template-columns: 1.3fr 1fr;
+		align-items: end;
+		gap: clamp(32px, 6vw, 120px);
+		padding-block: clamp(72px, 11vw, 168px);
 	}
-	.ops-inner p:not(.label) {
+	.crew h2 {
+		font-size: clamp(56px, 10vw, 168px);
+		line-height: 0.86;
+		letter-spacing: -0.035em;
+	}
+	.crew-form p {
 		color: rgb(255 255 255 / 0.7);
-		max-width: 48ch;
-		margin: 0 0 12px;
-	}
-	.ops h2 {
-		font-size: clamp(36px, 6vw, 88px);
-	}
-
-	.community {
-		text-align: center;
-		display: grid;
-		justify-items: center;
-	}
-	.community-star {
-		color: var(--accent);
-		font-size: 28px;
-		margin-bottom: 20px;
-	}
-	.community h2 {
-		margin: 12px 0;
-	}
-	.community .lede {
-		color: var(--grey-2);
-	}
-	.community-form {
-		width: min(480px, 100%);
-		margin-top: 16px;
-		text-align: left;
+		max-width: 36ch;
+		margin-bottom: 24px;
 	}
 
 	@media (max-width: 900px) {
-		.split {
+		.trio {
+			grid-template-columns: 1fr 1fr;
+		}
+		.trio .tile:last-child {
+			grid-column: 1 / -1;
+			aspect-ratio: 16 / 10;
+		}
+		.tile.wide {
+			height: clamp(420px, 110vw, 640px);
+		}
+		.crew-inner {
+			grid-template-columns: 1fr;
+			align-items: start;
+		}
+	}
+	@media (max-width: 600px) {
+		.duo,
+		.trio {
 			grid-template-columns: 1fr;
 		}
-		.posts {
-			grid-template-columns: 1fr;
-			gap: 40px;
-		}
-		.sec-head {
-			flex-direction: column;
-			align-items: flex-start;
+		.duo .tile,
+		.trio .tile,
+		.trio .tile:last-child {
+			height: auto;
+			aspect-ratio: 4 / 5;
 		}
 	}
 </style>
