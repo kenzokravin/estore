@@ -114,6 +114,17 @@ const SOURCES: &[Source] = &[
              FROM sales s JOIN sale_variant_snapshot v ON v.sale_id = s.id AND v.flag = 'loss'
              WHERE s.status = 'live' GROUP BY s.id ORDER BY 7",
     },
+    Source {
+        // PLAN 38: ≥ 5 failed agent checkouts (either tier) in the last hour. One item per Sydney day.
+        key: "agent_failure_spike",
+        access: Access::Super,
+        sql: "SELECT 'agent_failure_spike', 'critical', 'agents', to_char(now() AT TIME ZONE 'Australia/Sydney', 'YYYY-MM-DD'),
+                'Agent Checkout Failures Spiking',
+                count(*) || ' failed agent checkouts in the last hour · most common: ' || mode() WITHIN GROUP (ORDER BY f.code),
+                min(f.at), '/admin/agents#problems'
+             FROM agent_failures f WHERE f.at > now() - interval '1 hour'
+             HAVING count(*) >= 5",
+    },
     // ── high ───────────────────────────────────────────────────
     Source {
         key: "refund_pending",
@@ -165,7 +176,34 @@ const SOURCES: &[Source] = &[
              FROM audit_log l WHERE l.action = 'acp.session_released' AND l.at > now() - interval '24 hours'
              ORDER BY l.at",
     },
+    Source {
+        // PLAN 55: an operator's BECS direct debit failed or its mandate went inactive.
+        key: "becs_mandate_failed",
+        access: Access::All,
+        sql: "SELECT 'becs_mandate_failed', 'high', 'payment_method', pm.id::text, 'Direct Debit Failing: ' || g.name,
+                concat_ws(' · ', COALESCE(pm.bank_name, 'Bank account') || ' •••• ' || COALESCE(pm.last4, '?'), left(pm.mandate_failure, 120),
+                    'Ask the org admin to re-add their bank account or use a card'),
+                pm.mandate_failed_at, '/admin/operators/' || g.id
+             FROM payment_methods pm JOIN orgs g ON g.id = pm.org_id
+             WHERE pm.type = 'au_becs_debit' AND pm.mandate_failed_at IS NOT NULL AND pm.mandate_failed_at > now() - interval '60 days'
+             ORDER BY pm.mandate_failed_at",
+    },
     // ── normal ─────────────────────────────────────────────────
+    Source {
+        // PLAN 55: operator card expired or expiring within 30 days (reorders would fail).
+        key: "operator_card_expiring",
+        access: Access::All,
+        sql: "SELECT 'operator_card_expiring', 'normal', 'payment_method', pm.id::text,
+                g.name || CASE WHEN e.ends <= now() THEN ': Card Expired' ELSE ': Card Expiring' END,
+                initcap(COALESCE(pm.brand, 'card')) || ' •••• ' || COALESCE(pm.last4, '?') || ' · expires ' || lpad(pm.exp_month::text, 2, '0') || '/' || pm.exp_year
+                    || CASE WHEN pm.is_default THEN ' · default method' ELSE '' END,
+                e.ends - interval '30 days', '/admin/operators/' || g.id
+             FROM payment_methods pm JOIN orgs g ON g.id = pm.org_id
+             CROSS JOIN LATERAL (SELECT (make_date(pm.exp_year, pm.exp_month, 1) + interval '1 month')::timestamp AT TIME ZONE 'Australia/Sydney' AS ends) e
+             WHERE pm.type = 'card' AND pm.exp_year IS NOT NULL AND g.status = 'approved'
+               AND e.ends <= now() + interval '30 days' AND e.ends > now() - interval '90 days'
+             ORDER BY 7",
+    },
     Source {
         key: "low_stock",
         access: Access::All,
@@ -232,6 +270,27 @@ const SOURCES: &[Source] = &[
              WHERE o.flag IS NOT NULL AND o.flag LIKE '%self_referral%' AND o.created_at > now() - interval '30 days'
              GROUP BY f.id ORDER BY 7",
     },
+    Source {
+        key: "agent_key_expiring",
+        access: Access::Super,
+        sql: "SELECT 'agent_key_expiring', 'normal', 'agent_platform', p.id::text, 'Agent Key Expiring: ' || p.name,
+                'Expires ' || to_char(p.expires_at AT TIME ZONE 'Australia/Sydney', 'Dy DD Mon') || ' · extend it or rotate and send the platform a new key',
+                p.expires_at - interval '14 days', '/admin/agents/platforms'
+             FROM agent_platforms p
+             WHERE p.status = 'active' AND p.expires_at IS NOT NULL AND p.expires_at <= now() + interval '14 days'
+             ORDER BY p.expires_at",
+    },
+    Source {
+        key: "agent_key_unused",
+        access: Access::Super,
+        sql: "SELECT 'agent_key_unused', 'normal', 'agent_platform', p.id::text, 'Agent Key Unused: ' || p.name,
+                CASE WHEN p.last_used_at IS NULL THEN 'Never used since ' || to_char(p.created_at AT TIME ZONE 'Australia/Sydney', 'DD Mon YYYY')
+                     ELSE 'Last used ' || to_char(p.last_used_at AT TIME ZONE 'Australia/Sydney', 'DD Mon YYYY') END || ' · revoke it if the platform is gone',
+                COALESCE(p.last_used_at, p.created_at) + interval '30 days', '/admin/agents/platforms'
+             FROM agent_platforms p
+             WHERE p.status = 'active' AND COALESCE(p.last_used_at, p.created_at) < now() - interval '30 days'
+             ORDER BY COALESCE(p.last_used_at, p.created_at)",
+    },
     // ── low ────────────────────────────────────────────────────
     Source {
         key: "dead_stock",
@@ -282,6 +341,18 @@ const SOURCES: &[Source] = &[
              FROM affiliate_commissions c WHERE c.status = 'payable'
              HAVING sum(c.amount) > 0"
         ),
+    },
+    Source {
+        // Monthly aggregate: active products scoring under the Feed Quality threshold (agents::FEED_THRESHOLD).
+        key: "feed_quality",
+        access: Access::Super,
+        sql: "SELECT 'feed_quality', 'low', 'feed', to_char(now() AT TIME ZONE 'Australia/Sydney', 'YYYY-MM'),
+                'Agent Feed Quality Below 70',
+                count(*) || ' active product' || CASE WHEN count(*) = 1 THEN '' ELSE 's' END || ' need images, specs, a size chart or a category · lowest: '
+                    || (array_agg(q.title ORDER BY q.score))[1],
+                date_trunc('month', now()), '/admin/agents/feed?filter=needs_work'
+             FROM agent_feed_quality q WHERE q.status = 'active' AND q.score < 70
+             HAVING count(*) > 0",
     },
 ];
 

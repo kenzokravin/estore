@@ -6,6 +6,7 @@
 	import { load } from '$lib/admin/mock';
 	import { aud, cents, dollars } from '$lib/admin/fmt';
 	import History from '$lib/admin/History.svelte';
+	import SavedMethods from '$lib/admin/SavedMethods.svelte';
 
 	let { data } = $props();
 
@@ -132,6 +133,7 @@
 					<p class="mono">{o.phone}</p>
 					{#if o.website}<a class="mono" href={o.website} target="_blank" rel="noopener">{o.website}</a>{/if}
 				</section>
+				{#if !data.demo}<SavedMethods org={id} />{/if}
 				<History entityType="org" entityId={id} demo={data.demo} />
 			</div>
 		</div>

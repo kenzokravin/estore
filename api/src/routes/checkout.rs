@@ -121,6 +121,10 @@ async fn create(
             return Err(AppError::unprocessable("below_moq", format!("{} has a minimum of {moq}", l.title)));
         }
     }
+    // Stripe's per-currency minimum charge (PLAN 50).
+    if let Err(m) = money::stripe_amount(priced.view.total.amount, &currency) {
+        return Err(AppError::unprocessable("below_minimum", m));
+    }
 
     let (channel, source, first_visit, last_visit) = attribution(&st, &jar).await?;
     let affiliate = affiliate_for(&st, &priced, &jar).await?;
@@ -153,10 +157,12 @@ async fn create(
     kv(&mut f, "shipping_address_collection[allowed_countries][0]", "AU");
     kv(&mut f, "phone_number_collection[enabled]", "true");
     kv(&mut f, "billing_address_collection", "auto");
-    if let Some(cust) = &c {
-        kv(&mut f, "customer_email", &cust.email);
-    } else {
-        kv(&mut f, "customer_creation", "always");
+    match &c {
+        // PLAN 51: signed-in retail → their Stripe Customer, saved methods + opt-in "Save for next time".
+        Some(cust) if priced.org_id.is_none() => crate::payment_methods::checkout_fields(&st, cust, &mut f).await?,
+        Some(cust) => kv(&mut f, "customer_email", &cust.email),
+        // Guests: Link stays enabled (automatic payment methods).
+        None => kv(&mut f, "customer_creation", "always"),
     }
     for (i, l) in priced.lines.iter().enumerate() {
         let p = format!("line_items[{i}]");
@@ -312,7 +318,7 @@ async fn invoice_checkout(
 /// Stripe side of an invoice order. Every call is keyed on the order id: re-running after a timeout
 /// returns the same objects instead of creating duplicates.
 #[allow(clippy::too_many_arguments)]
-async fn send_invoice(
+pub(crate) async fn send_invoice(
     st: &AppState,
     oid: Uuid,
     number: i64,
@@ -383,7 +389,7 @@ async fn send_invoice(
 }
 
 /// Stripe refused / errored: release the reserved stock and reverse any commission booked at create.
-async fn fail_invoice_order(st: &AppState, oid: Uuid, number: i64, reason: &str, ctx: &AuditCtx) -> AppResult<()> {
+pub(crate) async fn fail_invoice_order(st: &AppState, oid: Uuid, number: i64, reason: &str, ctx: &AuditCtx) -> AppResult<()> {
     let mut tx = st.db.begin().await?;
     let moved = sqlx::query("UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending_invoice'")
         .bind(oid)

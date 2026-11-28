@@ -697,6 +697,79 @@ const g = {
 	session: {
 		label: 'Admin Session',
 		definition: 'How long you stay signed in: a rolling 30 days by default (a superadmin can change it in Settings, and add an idle timeout). Refunds over the threshold, payouts, user and role changes, settings and forced sign-outs ask for a fresh authenticator code if you haven’t entered one in 12 hours.'
+	},
+	saved_method: {
+		label: 'Saved Payment Method',
+		definition: 'A card (or, for operators, an Australian bank account) the customer chose to keep for next time. Stripe holds the actual details — we only store the brand, last four digits and expiry. Operators’ methods belong to the whole organisation: only their org admin can add or remove them, buyers can pay with them. Agents can never use saved methods. Removing one here detaches it in Stripe and is logged.'
+	},
+	becs_debit: {
+		label: 'BECS Direct Debit',
+		definition: 'Australian bank-account debit for operators, set up under a Direct Debit Request mandate the org admin accepts. Debits take 2–3 business days to clear; the order stays pending (stock reserved) until they do. A failed debit or cancelled mandate shows on the To-Do list as High.'
+	},
+
+	// ── Agentic commerce (PLAN 35–39) ─────────────────────────────
+	agent_tiers: {
+		label: 'Agent Tiers',
+		definition: 'How AI agents can shop here. Tier 0 Discover: anyone reads the catalogue, feeds and policies (no key). Tier 1 Open Checkout: an agent asks for a checkout link and a human pays on Stripe. Tier 2 Delegated Payment: a registered platform (e.g. ChatGPT) pays for the buyer with a one-time Stripe token, using a key you issue here.'
+	},
+	tier1: {
+		label: 'Open Checkout (Tier 1)',
+		definition: 'An agent calls create_checkout with SKUs; we price everything ourselves and return a Stripe Checkout link that expires in 24 hours. The buyer opens it and pays. Orders are tagged Agentic, Tier 1, with the agent’s name.'
+	},
+	tier2: {
+		label: 'Delegated Payment (Tier 2)',
+		definition: 'A registered agent platform completes the purchase itself with a Stripe Shared Payment Token (single-use, capped to the amount). Every request carries the platform’s API key, a signature made with its signing secret, and an Idempotency-Key.'
+	},
+	link_conversion: {
+		label: 'Link → Paid',
+		definition: 'Share of Tier 1 checkout links that turned into a paid order. Low rates usually mean agents create links buyers never open, or prices/shipping surprised them at Stripe.',
+		formula: 'Paid orders from links ÷ links created'
+	},
+	session_conversion: {
+		label: 'Session Conversion',
+		definition: 'Share of a platform’s Tier 2 checkout sessions that completed with a payment.',
+		formula: 'Completed sessions ÷ sessions created'
+	},
+	agent_platform: {
+		label: 'Agent Platform',
+		definition: 'A company whose agents buy on behalf of people (e.g. an AI assistant). Each platform gets its own API key and signing secret, its own rate limit, and its orders are reported separately. Revoking a platform stops every request instantly.'
+	},
+	api_key: {
+		label: 'API Key',
+		definition: 'Identifies the platform on every request (Authorization: Bearer …). Shown once when created or rotated — we only keep a fingerprint, so a lost key can’t be recovered, only rotated.'
+	},
+	signing_secret: {
+		label: 'Signing Secret',
+		definition: 'Proves a request really came from the platform and wasn’t altered: each request is signed with it (HMAC-SHA256 over the timestamp and body). Stored encrypted; shown once. Requests more than 5 minutes old are refused.'
+	},
+	key_rotation: {
+		label: 'Rotate Key',
+		definition: 'Issues a new key and signing secret. The old pair keeps working for the overlap you choose (e.g. 24 hours) so the platform can switch without downtime, then stops.'
+	},
+	rate_limit: {
+		label: 'Rate Limit',
+		definition: 'The most requests a platform can make per minute before getting “try again” (429) answers. Protects the store from runaway agents.'
+	},
+	idempotency: {
+		label: 'Idempotency Key',
+		definition: 'A unique id the platform sends with each action. If the same request is retried (e.g. after a timeout) we replay the original answer instead of doing it twice — so a buyer is never charged twice. Kept 24 hours.'
+	},
+	feed_quality: {
+		label: 'Feed Quality Score',
+		definition: 'How ready a product is for AI agents and Google Shopping, out of 100. Points for 3+ images (20), a 150+ character description (15), 3+ specs (15), a Material or Fabric spec (10), a size chart when the product has sizes (15), a Google category (15) and GTINs (10). Below 70 shows on the To-Do list.',
+		formula: 'Images 20 · Description 15 · Specs 15 · Material 10 · Size Chart 15 · Category 15 · GTIN 10'
+	},
+	gtin: {
+		label: 'GTIN',
+		definition: 'Global Trade Item Number — the barcode number (EAN-13, UPC-A, GTIN-8 or GTIN-14). Optional: without one, feeds tell Google and agents “identifier_exists: no”. You’ll need real GS1 barcodes before selling through marketplaces or wholesale. The last digit is a check digit, so typos are caught.'
+	},
+	google_category: {
+		label: 'Google Category',
+		definition: 'Google’s product taxonomy id for this collection (e.g. 212 = Shirts & Tops). Agent feeds and the Google Merchant feed use the most specific category among a product’s collections.'
+	},
+	agent_traffic: {
+		label: 'Agent Traffic',
+		definition: 'Requests to the hidden agent endpoints (llms.txt, catalogue, feed, MCP tools, ACP) grouped by the agent that made them — from its MCP client name, platform name or browser signature. Counted in memory, saved each minute.'
 	}
 } satisfies Record<string, GlossaryEntry>;
 

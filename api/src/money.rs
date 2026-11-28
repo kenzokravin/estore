@@ -7,7 +7,8 @@ use serde::Serialize;
 use sqlx::PgPool;
 
 pub const BASE: &str = "AUD";
-pub const SUPPORTED: [&str; 10] = ["AUD", "NZD", "JPY", "SGD", "HKD", "KRW", "EUR", "USD", "CAD", "GBP"];
+pub const SUPPORTED: [&str; 15] =
+    ["AUD", "NZD", "JPY", "SGD", "HKD", "KRW", "EUR", "USD", "CAD", "GBP", "THB", "MYR", "IDR", "PHP", "TWD"];
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Money {
@@ -47,8 +48,48 @@ fn symbol(currency: &str) -> &'static str {
         "GBP" => "£",
         "JPY" => "¥",
         "KRW" => "₩",
+        "THB" => "฿",
+        "MYR" => "RM ",
+        "IDR" => "Rp ",
+        "PHP" => "₱",
+        "TWD" => "NT$",
         _ => "",
     }
+}
+
+/// Stripe charges IDR and TWD in whole units even though its API treats them as two-decimal: the
+/// amount (minor units) must be a multiple of 100. We store them with 2 decimals like Stripe does.
+pub fn whole_units_only(currency: &str) -> bool {
+    matches!(currency, "IDR" | "TWD")
+}
+
+/// Stripe minimum charge per currency, in minor units (stripe.com/docs/currencies#minimum-and-maximum-charge-amounts;
+/// currencies Stripe doesn't list use ≈ US$0.50, rounded up to a whole unit).
+pub fn stripe_minimum(currency: &str) -> i64 {
+    match currency {
+        "GBP" => 30,
+        "HKD" => 400,
+        "JPY" => 50,
+        "KRW" => 700,
+        "THB" => 1000,
+        "MYR" => 200,
+        "IDR" => 800_000,
+        "PHP" => 3000,
+        "TWD" => 2000,
+        _ => 50, // AUD NZD SGD EUR USD CAD
+    }
+}
+
+/// Our minor units → the amount Stripe expects (S1: same number we priced, never re-derived).
+/// Zero-decimal currencies (JPY, KRW) are already whole; IDR/TWD are rounded to whole units
+/// (nice prices already are). `Err` if the total is below Stripe's minimum charge.
+pub fn stripe_amount(minor: i64, currency: &str) -> Result<i64, String> {
+    let amt = if whole_units_only(currency) { (minor + 50).div_euclid(100) * 100 } else { minor };
+    let min = stripe_minimum(currency);
+    if amt < min {
+        return Err(format!("The minimum card payment in {currency} is {}", format(min, currency)));
+    }
+    Ok(amt)
 }
 
 fn group(n: u64) -> String {
@@ -67,8 +108,13 @@ pub fn format(amount: i64, currency: &str) -> String {
     let neg = if amount < 0 { "-" } else { "" };
     let abs = amount.unsigned_abs();
     let sym = symbol(currency);
-    match decimals(currency) {
-        0 => format!("{neg}{sym}{}", group(abs)),
+    match (decimals(currency), currency) {
+        (0, _) => format!("{neg}{sym}{}", group(abs)),
+        // Rupiah groups with dots ("Rp 1.290.000"); IDR/TWD are whole units only.
+        (_, "IDR") => format!("{neg}{sym}{}", group((abs + 50) / 100).replace(',', ".")),
+        (_, "TWD") => format!("{neg}{sym}{}", group((abs + 50) / 100)),
+        // Baht, ringgit, peso: show cents only when there are some (฿1,290 · ฿1,290.50).
+        (_, "THB" | "MYR" | "PHP") if abs.is_multiple_of(100) => format!("{neg}{sym}{}", group(abs / 100)),
         _ => format!("{neg}{sym}{}.{:02}", group(abs / 100), abs % 100),
     }
 }
@@ -123,15 +169,22 @@ impl Fx {
 }
 
 /// Nice retail rounding: JPY → nearest ¥100, KRW → nearest ₩1,000,
-/// HKD → whole dollar up, others → whole unit up minus 5 (x.95).
+/// HKD → whole dollar up, THB/PHP/TWD → …90 (฿1,290, ₱3,490, NT$2,690), MYR → …9 (RM 189),
+/// IDR → …90.000 (Rp 1.290.000), others → whole unit up minus 5 (x.95).
 pub fn nice(minor: i64, currency: &str) -> i64 {
     if minor <= 0 {
         return minor;
     }
+    // Whole major units, rounded up.
+    let major = (minor + 99) / 100;
+    let up = |n: i64, step: i64| (n + step - 1) / step * step;
     match currency {
         "JPY" => ((minor + 50) / 100).max(1) * 100,
         "KRW" => ((minor + 500) / 1000).max(1) * 1000,
         "HKD" => (minor + 99) / 100 * 100,
+        "THB" | "PHP" | "TWD" => (if major >= 100 { up(major, 100) - 10 } else { (up(major, 10) - 1).max(1) }) * 100,
+        "MYR" => (if major >= 10 { up(major, 10) - 1 } else { major }) * 100,
+        "IDR" => (if major >= 100_000 { up(major, 100_000) - 10_000 } else { up(major, 1_000) }) * 100,
         _ => {
             let whole = (minor + 99) / 100 * 100;
             whole - 5
@@ -244,6 +297,62 @@ mod tests {
         assert_eq!((e.price, e.compare_at), (10995, Some(12995)));
         // USD fixed $10 off US$58.95 → 58.95 − 6.50 = 52.45 → nice 52.95.
         assert_eq!(sale_amount(&fx, 5895, "fixed", 1000, "USD"), 5295);
+    }
+
+    #[test]
+    fn apac_rounding_and_format() {
+        // Examples from PLAN 50.
+        assert_eq!(nice(125_340, "THB"), 129_000);
+        assert_eq!(format(129_000, "THB"), "฿1,290");
+        assert_eq!(format(129_050, "THB"), "฿1,290.50");
+        assert_eq!(nice(18_320, "MYR"), 18_900);
+        assert_eq!(format(18_900, "MYR"), "RM 189");
+        assert_eq!(nice(125_100_000, "IDR"), 129_000_000);
+        assert_eq!(format(129_000_000, "IDR"), "Rp 1.290.000");
+        assert_eq!(nice(341_200, "PHP"), 349_000);
+        assert_eq!(format(349_000, "PHP"), "₱3,490");
+        assert_eq!(nice(261_100, "TWD"), 269_000);
+        assert_eq!(format(269_000, "TWD"), "NT$2,690");
+        // Small amounts stay sensible.
+        assert_eq!(nice(4_310, "THB"), 4_900);
+        assert_eq!(nice(820, "MYR"), 900);
+        assert_eq!(nice(4_200_000, "IDR"), 4_200_000);
+        // Every APAC nice price is a whole unit (Stripe IDR/TWD rule).
+        for c in ["THB", "MYR", "IDR", "PHP", "TWD"] {
+            for raw in [1, 99, 12_345, 987_654, 123_456_789] {
+                assert_eq!(nice(raw, c) % 100, 0, "{c} {raw}");
+                assert!(nice(raw, c) > 0);
+            }
+        }
+        let fx = Fx([("THB".to_string(), 23.0), ("IDR".to_string(), 10_500.0)].into_iter().collect());
+        assert_eq!(fx.convert(8995, "THB"), 209_000); // 8995 → ฿2,068.85 → ฿2,090
+        assert_eq!(fx.convert(8995, "IDR"), 99_000_000); // → Rp 944.475 → Rp 990.000
+    }
+
+    #[test]
+    fn stripe_amounts() {
+        // Zero-decimal and two-decimal currencies pass through.
+        assert_eq!(stripe_amount(8800, "JPY"), Ok(8800));
+        assert_eq!(stripe_amount(120_000, "KRW"), Ok(120_000));
+        assert_eq!(stripe_amount(8995, "AUD"), Ok(8995));
+        assert_eq!(stripe_amount(129_050, "THB"), Ok(129_050));
+        // IDR / TWD: whole units only (multiple of 100 minor units).
+        assert_eq!(stripe_amount(129_000_049, "IDR"), Ok(129_000_000));
+        assert_eq!(stripe_amount(269_050, "TWD"), Ok(269_100));
+        assert_eq!(stripe_amount(269_000, "TWD"), Ok(269_000));
+        // Minimum charge per currency.
+        assert!(stripe_amount(49, "AUD").is_err());
+        assert!(stripe_amount(50, "AUD").is_ok());
+        assert!(stripe_amount(29, "GBP").is_err());
+        assert!(stripe_amount(399, "HKD").is_err());
+        assert!(stripe_amount(49, "JPY").is_err());
+        assert!(stripe_amount(999, "THB").is_err());
+        assert!(stripe_amount(199, "MYR").is_err());
+        assert!(stripe_amount(700_000, "IDR").is_err());
+        assert!(stripe_amount(2_999, "PHP").is_err());
+        assert!(stripe_amount(1_900, "TWD").is_err());
+        assert!(stripe_amount(2_000, "TWD").is_ok());
+        assert_eq!(stripe_amount(10, "AUD").unwrap_err(), "The minimum card payment in AUD is $0.50");
     }
 
     #[test]

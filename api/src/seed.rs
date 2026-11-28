@@ -14,6 +14,7 @@ pub async fn defaults(db: &PgPool) -> anyhow::Result<()> {
     let fx = [
         ("NZD", 1.09), ("JPY", 98.0), ("SGD", 0.87), ("HKD", 5.05), ("KRW", 905.0),
         ("EUR", 0.60), ("USD", 0.65), ("CAD", 0.90), ("GBP", 0.51),
+        ("THB", 23.0), ("MYR", 3.05), ("IDR", 10_500.0), ("PHP", 37.5), ("TWD", 21.0),
     ];
     for (c, r) in fx {
         sqlx::query("INSERT INTO fx_rates (currency, rate) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(c).bind(r).execute(db).await?;
@@ -215,16 +216,30 @@ fn collections() -> Vec<(&'static str, &'static str, &'static str, Img)> {
     ]
 }
 
+/// Google product taxonomy defaults for the demo collections (same as migration 0009).
+fn google_category(slug: &str) -> Option<i32> {
+    Some(match slug {
+        "shirts" => 212,
+        "outerwear" => 5598,
+        "offshore" => 5322,
+        "equipment" => 5181,
+        "gear" => 1011,
+        "coastal-essentials" | "sailing" | "fishing" => 1604,
+        _ => return None,
+    })
+}
+
 async fn insert_collection(tx: &mut sqlx::PgConnection, slug: &str, title: &str, desc: &str, img: &Img, sort: i32) -> anyhow::Result<Option<Uuid>> {
     let hero = json!({"url": img.0, "alt": img.1, "width": img.2, "height": img.3, "srcset": null});
     let id: Option<(Uuid,)> = sqlx::query_as(
-        "INSERT INTO collections (slug, title, description, hero, sort) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (slug) DO NOTHING RETURNING id",
+        "INSERT INTO collections (slug, title, description, hero, sort, google_category) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (slug) DO NOTHING RETURNING id",
     )
     .bind(slug)
     .bind(title)
     .bind(desc)
     .bind(hero)
     .bind(sort)
+    .bind(google_category(slug))
     .fetch_optional(&mut *tx)
     .await?;
     Ok(id.map(|r| r.0))

@@ -11,13 +11,18 @@ mod discounts;
 mod email;
 mod error;
 mod fx;
+mod gtin;
 mod guard;
 mod jobs;
 mod ledger;
 mod money;
 mod orders;
+mod payment_methods;
+mod pdf;
 mod refunds;
+mod reorder;
 mod routes;
+mod secretbox;
 mod seed;
 mod settings;
 mod sigv4;
@@ -25,6 +30,8 @@ mod socials;
 mod state;
 mod stock;
 mod stripe;
+#[cfg(test)]
+mod agent_tests;
 #[cfg(test)]
 mod tenant_tests;
 

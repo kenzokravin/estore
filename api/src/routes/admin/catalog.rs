@@ -93,6 +93,9 @@ pub struct VariantIn {
     pub weight_g: Option<i32>,
     #[serde(default)]
     pub prices: PricesIn,
+    /// GTIN-8/12/13/14 (PLAN 39); empty = none. Check digit validated.
+    #[serde(default)]
+    pub gtin: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -215,6 +218,21 @@ fn validate(p: &mut ProductIn) -> AppResult<()> {
         }
         if v.prices.list().iter().any(|pr| !SUPPORTED.contains(&pr.currency.as_str()) || pr.currency == "AUD" || pr.price < 0) {
             return Err(AppError::bad("invalid_price", "Currency overrides must use a supported non-AUD currency"));
+        }
+        // Stripe charges IDR/TWD in whole units only (PLAN 50).
+        if let Some(pr) = v.prices.list().iter().find(|pr| crate::money::whole_units_only(&pr.currency) && (pr.price % 100 != 0 || pr.compare_at.is_some_and(|c| c % 100 != 0))) {
+            return Err(AppError::bad("invalid_price", format!("{} prices must be whole units (no cents)", pr.currency)));
+        }
+    }
+    let mut seen_gtin: Vec<String> = Vec::new();
+    for v in p.variants.iter_mut() {
+        v.gtin = crate::gtin::normalize(v.gtin.as_deref().unwrap_or_default())
+            .map_err(|m| AppError::unprocessable("invalid_gtin", format!("{}: {m}", v.sku.trim())))?;
+        if let Some(g) = &v.gtin {
+            if seen_gtin.contains(g) {
+                return Err(AppError::unprocessable("invalid_gtin", format!("{}: GTIN {g} is used by another variant", v.sku.trim())));
+            }
+            seen_gtin.push(g.clone());
         }
     }
     if let Some(seo) = p.seo.take() {
@@ -347,8 +365,8 @@ pub async fn load_product(conn: &mut PgConnection, id: Uuid) -> AppResult<Value>
             .bind(id)
             .fetch_all(&mut *conn)
             .await?;
-    let variants: Vec<(Uuid, String, Value, i64, Option<i64>, i32, Option<i32>)> = sqlx::query_as(
-        "SELECT id, sku, options, price, compare_at, stock, weight_g FROM variants WHERE product_id = $1 ORDER BY position, sku",
+    let variants: Vec<(Uuid, String, Value, i64, Option<i64>, i32, Option<i32>, Option<String>)> = sqlx::query_as(
+        "SELECT id, sku, options, price, compare_at, stock, weight_g, gtin FROM variants WHERE product_id = $1 ORDER BY position, sku",
     )
     .bind(id)
     .fetch_all(&mut *conn)
@@ -377,7 +395,7 @@ pub async fn load_product(conn: &mut PgConnection, id: Uuid) -> AppResult<Value>
     out["variants"] = json!(variants
         .iter()
         .map(|v| json!({
-            "id": v.0, "sku": v.1, "options": v.2, "price_aud": v.3, "compare_at_aud": v.4, "stock": v.5, "weight_g": v.6,
+            "id": v.0, "sku": v.1, "options": v.2, "price_aud": v.3, "compare_at_aud": v.4, "stock": v.5, "weight_g": v.6, "gtin": v.7,
             "prices": prices.iter().filter(|p| p.0 == v.0).map(|p| (p.1.clone(), json!(p.2))).collect::<serde_json::Map<_, _>>()
         }))
         .collect::<Vec<_>>());
@@ -436,6 +454,21 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
             .execute(&mut *conn)
             .await?;
     }
+    // GTINs are unique store-wide: name the clash instead of a bare 409.
+    let gtins: Vec<String> = p.variants.iter().filter_map(|v| v.gtin.clone()).collect();
+    if !gtins.is_empty() {
+        let mine: Vec<Uuid> = p.variants.iter().filter_map(|v| v.id).collect();
+        let clash: Option<(String, String)> = sqlx::query_as(
+            "SELECT gtin, sku FROM variants WHERE gtin = ANY($1) AND NOT (id = ANY($2)) LIMIT 1",
+        )
+        .bind(&gtins)
+        .bind(&mine)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some((g, sku)) = clash {
+            return Err(AppError::Conflict("gtin_taken", format!("GTIN {g} is already assigned to {sku}")));
+        }
+    }
     // Variants: upsert by id so carts/orders keep references; drop ones no longer present.
     let keep: Vec<Uuid> = p.variants.iter().filter_map(|v| v.id).collect();
     sqlx::query("DELETE FROM variants WHERE product_id = $1 AND NOT (id = ANY($2))")
@@ -446,10 +479,10 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
     for (i, v) in p.variants.iter().enumerate() {
         let opts = if v.options.is_object() { v.options.clone() } else { json!({}) };
         let (vid,): (Uuid,) = sqlx::query_as(
-            "INSERT INTO variants (id, product_id, sku, options, price, compare_at, stock, weight_g, position)
-             VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9)
+            "INSERT INTO variants (id, product_id, sku, options, price, compare_at, stock, weight_g, position, gtin)
+             VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (id) DO UPDATE SET sku = EXCLUDED.sku, options = EXCLUDED.options, price = EXCLUDED.price,
-               compare_at = EXCLUDED.compare_at, weight_g = EXCLUDED.weight_g, position = EXCLUDED.position
+               compare_at = EXCLUDED.compare_at, weight_g = EXCLUDED.weight_g, position = EXCLUDED.position, gtin = EXCLUDED.gtin
              WHERE variants.product_id = EXCLUDED.product_id
              RETURNING id",
         )
@@ -462,6 +495,7 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
         .bind(v.stock)
         .bind(v.weight_g)
         .bind(i as i32)
+        .bind(&v.gtin)
         .fetch_one(&mut *conn)
         .await?;
         let prev = old.iter().find(|o| o.0 == vid);
@@ -643,6 +677,9 @@ struct CollectionIn {
     sort: i32,
     /// None = leave membership unchanged (list rows only carry a count).
     product_ids: Option<Vec<Uuid>>,
+    /// Google product taxonomy id for agent feeds (e.g. 212 = Shirts & Tops).
+    #[serde(default)]
+    google_category: Option<i32>,
 }
 
 async fn load_collection(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
@@ -683,15 +720,18 @@ async fn upsert_collection(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: Co
     if slug.is_empty() {
         return Err(AppError::bad("invalid_collection", "Title is required"));
     }
+    if c.google_category.is_some_and(|g| !(1..=9_999_999).contains(&g)) {
+        return Err(AppError::bad("invalid_google_category", "Google category must be a taxonomy id like 212"));
+    }
     let mut tx = st.db.begin().await?;
     let before = match id {
         Some(id) => Some(load_collection(&mut tx, id).await?),
         None => None,
     };
     let (cid,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO collections (id, slug, title, description, hero, sort) VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6)
+        "INSERT INTO collections (id, slug, title, description, hero, sort, google_category) VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7)
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, description = EXCLUDED.description,
-           hero = EXCLUDED.hero, sort = EXCLUDED.sort
+           hero = EXCLUDED.hero, sort = EXCLUDED.sort, google_category = EXCLUDED.google_category
          RETURNING id",
     )
     .bind(id)
@@ -700,6 +740,7 @@ async fn upsert_collection(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: Co
     .bind(&c.description)
     .bind(&c.hero)
     .bind(c.sort)
+    .bind(c.google_category)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(pids) = &c.product_ids {

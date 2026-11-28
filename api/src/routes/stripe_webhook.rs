@@ -64,6 +64,9 @@ fn ts(v: &Value) -> Option<DateTime<Utc>> {
 pub async fn handle(st: &AppState, evt: &Value) -> AppResult<()> {
     let obj = &evt["data"]["object"];
     match evt["type"].as_str().unwrap_or_default() {
+        // PLAN 51–53: saved methods + reorder PaymentIntents (metadata[reorder_order]).
+        t if crate::payment_methods::handles(t) => crate::payment_methods::webhook(st, t, obj).await?,
+        t if crate::reorder::handles(t, obj) => crate::reorder::webhook(st, obj).await?,
         "checkout.session.completed" | "checkout.session.async_payment_succeeded" => {
             if obj["payment_status"] == "paid" {
                 complete_session(st, obj).await?;

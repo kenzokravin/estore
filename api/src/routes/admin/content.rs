@@ -397,13 +397,15 @@ async fn store(st: &AppState, key: &str, bytes: Vec<u8>, ct: &str) -> AppResult<
                 .parse()
                 .map_err(anyhow::Error::from)?;
             let cache = "public, max-age=31536000, immutable";
+            // S23: documents download, never render inline on the media origin.
+            let disposition = if ct == "application/pdf" { "attachment; filename=\"receipt.pdf\"" } else { "inline" };
             let signed = sigv4::sign(
                 "PUT",
                 &target,
                 &s3.region,
                 "s3",
                 &bytes,
-                &[("content-type", ct), ("x-amz-acl", "public-read"), ("cache-control", cache)],
+                &[("cache-control", cache), ("content-disposition", disposition), ("content-type", ct), ("x-amz-acl", "public-read")],
                 &s3.access_key,
                 &s3.secret_key,
             );
@@ -413,6 +415,7 @@ async fn store(st: &AppState, key: &str, bytes: Vec<u8>, ct: &str) -> AppResult<
                 .header("content-type", ct)
                 .header("x-amz-acl", "public-read")
                 .header("cache-control", cache)
+                .header("content-disposition", disposition)
                 .body(bytes);
             for (k, v) in signed.headers {
                 req = req.header(k, v);
@@ -456,6 +459,29 @@ async fn upload(State(st): State<AppState>, a: AdminUser, mut mp: Multipart) -> 
     let bytes = file.ok_or_else(|| AppError::bad("no_file", "Attach an image"))?;
     if bytes.len() > MAX_UPLOAD {
         return Err(AppError::bad("too_large", "Images must be under 10 MB"));
+    }
+    // S23: PDF receipts. Screened for active content (incl. inside compressed object streams), stored
+    // under a random key (the original filename is never used) and always served as an attachment.
+    if crate::pdf::is_pdf(&bytes) {
+        let size = bytes.len();
+        let screened = tokio::task::spawn_blocking(move || crate::pdf::screen(&bytes).map(|_| bytes)).await.map_err(anyhow::Error::from)?;
+        let bytes = match screened {
+            Ok(b) => b,
+            Err(r) => {
+                let mut tx = st.db.begin().await?;
+                audit::record(&mut tx, &a.ctx(), "upload.rejected", "upload", None, None,
+                    Some(json!({"kind": "pdf", "reason": format!("{r:?}"), "bytes": size}))).await?;
+                tx.commit().await?;
+                return Err(AppError::bad("pdf_rejected", r.message()));
+            }
+        };
+        let key = format!("{}/{}.pdf", Utc::now().format("%Y/%m"), Uuid::new_v4());
+        let url = store(&st, &key, bytes, "application/pdf").await?;
+        let out = json!({ "url": url, "kind": "pdf", "bytes": size });
+        let mut tx = st.db.begin().await?;
+        audit::record(&mut tx, &a.ctx(), "upload.create", "upload", Some(key), None, Some(out.clone())).await?;
+        tx.commit().await?;
+        return Ok(Json(out));
     }
     let renditions = tokio::task::spawn_blocking(move || process_image(bytes)).await.map_err(anyhow::Error::from)??;
     let base = format!("{}/{}", Utc::now().format("%Y/%m"), Uuid::new_v4());

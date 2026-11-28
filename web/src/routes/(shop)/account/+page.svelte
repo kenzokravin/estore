@@ -3,6 +3,7 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import PageHead from '$lib/components/PageHead.svelte';
 	import { call, ApiFail } from '$lib/client';
+	import { cart } from '$lib/cart.svelte';
 	import type { Money } from '$lib/types';
 
 	type Me = {
@@ -103,6 +104,30 @@
 		}
 	}
 
+	// PLAN 53: Buy Again → every still-available line goes into the cart; the rest are listed.
+	let againMsg = $state<{ ok: boolean; text: string } | null>(null);
+	let againBusy = $state<string | null>(null);
+	async function buyAgain(o: Order) {
+		againBusy = o.id;
+		againMsg = null;
+		try {
+			const r = await call<{ cart: import('$lib/types').Cart; added: number; skipped: { title: string; reason: string }[] }>(
+				'POST',
+				`/api/account/orders/${o.id}/buy-again`
+			);
+			cart.cart = r.cart;
+			if (r.added) cart.open = true;
+			const skipped = r.skipped.map((s) => `${s.title} (${s.reason.toLowerCase()})`).join(', ');
+			againMsg = r.added
+				? { ok: true, text: `Added ${r.added} item${r.added === 1 ? '' : 's'} from #${o.number} to your bag.${skipped ? ` Not added: ${skipped}.` : ''}` }
+				: { ok: false, text: `Nothing from #${o.number} is available right now${skipped ? `: ${skipped}` : ''}.` };
+		} catch (err) {
+			againMsg = { ok: false, text: err instanceof ApiFail ? err.message : 'Could not add those items.' };
+		} finally {
+			againBusy = null;
+		}
+	}
+
 	async function logout() {
 		await call('POST', '/api/account/logout').catch(() => {});
 		me = null;
@@ -130,7 +155,8 @@
 									<td>{new Date(o.placed_at).toLocaleDateString('en-AU')}</td>
 									<td><span class="label">{o.status}</span>{#if o.tracking}<br /><span class="mono small">{o.tracking}</span>{/if}</td>
 									<td class="r mono">{o.total.formatted}</td>
-									<td class="r">
+									<td class="r acts">
+										{#if !['pending', 'pending_invoice', 'failed'].includes(o.status)}<button class="link label" disabled={againBusy === o.id} onclick={() => buyAgain(o)}>{againBusy === o.id ? 'Adding…' : 'Buy Again'}</button>{/if}
 										{#if returnFor(o)}<span class="label">{RET_LABEL[returnFor(o)!.status] ?? returnFor(o)!.status}</span>
 										{:else if RETURNABLE.includes(o.status)}<button class="link label" onclick={() => (returning = o)}>Return</button>{/if}
 									</td>
@@ -138,6 +164,7 @@
 							{/each}
 						</tbody>
 					</table>
+					{#if againMsg}<p class="notice" class:ok={againMsg.ok} class:err={!againMsg.ok} role="status">{againMsg.text}</p>{/if}
 					{#if returnMsg}<p class="notice ok" role="status">{returnMsg}</p>{/if}
 					{#if returning}
 						<form class="ret" onsubmit={requestReturn}>
@@ -162,6 +189,11 @@
 					<p class="label">Signed In As</p>
 					<p>{me.email}</p>
 					<button class="btn ghost" onclick={logout}>Sign Out</button>
+				</div>
+				<div class="card">
+					<p class="label">Payment Methods</p>
+					<p>Cards saved at checkout for faster paying.</p>
+					<a class="btn ghost" href="/account/payment-methods">Manage</a>
 				</div>
 				{#if me.org}
 					<div class="card">
@@ -283,6 +315,16 @@
 		cursor: pointer;
 		text-decoration: underline;
 		color: var(--ink);
+	}
+	.acts {
+		white-space: nowrap;
+	}
+	.acts .link + .label {
+		margin-left: 12px;
+	}
+	.link:disabled {
+		opacity: 0.5;
+		cursor: wait;
 	}
 	.ret {
 		margin-top: 20px;

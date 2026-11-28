@@ -60,6 +60,13 @@ pub struct NewOrder {
     /// Buyer IP at checkout (S3 same-network affiliate checks; truncated after 30 days, S20).
     #[serde(default)]
     pub ip: Option<String>,
+    /// Agentic orders (PLAN 36/37): 1 = open checkout link, 2 = delegated payment (ACP).
+    #[serde(default)]
+    pub agent_tier: Option<i16>,
+    #[serde(default)]
+    pub agent_platform_id: Option<Uuid>,
+    #[serde(default)]
+    pub agent_name: Option<String>,
 }
 
 /// Insert order + side effects. Returns (id, number).
@@ -99,8 +106,8 @@ pub async fn create(
     let (id, number): (Uuid, i64) = sqlx::query_as(
         "INSERT INTO orders (customer_id, org_id, email, status, currency, subtotal, discount, shipping, tax, total, total_aud,
             discount_code, discount_id, affiliate_id, shipping_address, shipping_method, stripe_session, stripe_payment_intent,
-            channel, source, first_visit_id, last_visit_id, guest, ip)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::inet)
+            channel, source, first_visit_id, last_visit_id, guest, ip, agent_tier, agent_platform_id, agent_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::inet,$25,$26,$27)
          RETURNING id, number",
     )
     .bind(customer_id)
@@ -127,6 +134,9 @@ pub async fn create(
     .bind(o.last_visit_id)
     .bind(o.customer_id.is_none())
     .bind(&o.ip)
+    .bind(o.agent_tier)
+    .bind(o.agent_platform_id)
+    .bind(&o.agent_name)
     .fetch_one(&mut **tx)
     .await?;
 

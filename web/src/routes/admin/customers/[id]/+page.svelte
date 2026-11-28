@@ -7,6 +7,7 @@
 	import { adm } from '$lib/admin/api';
 	import { isSuper } from '$lib/admin/roles';
 	import SessionList, { type Sess } from '$lib/admin/SessionList.svelte';
+	import SavedMethods from '$lib/admin/SavedMethods.svelte';
 
 	let { data } = $props();
 
@@ -102,6 +103,7 @@
 					<h2>Newsletter</h2>
 					{#if c.newsletter}<p><span class="pill {c.newsletter.status}">{c.newsletter.status}</span> since {date(c.newsletter.since)}</p>{:else}<p class="muted">Not subscribed.</p>{/if}
 				</section>
+				{#if !data.demo}<SavedMethods customer={c.id} />{/if}
 				{#if sup && sess}
 					<section class="a-card">
 						<h2>Sessions</h2>

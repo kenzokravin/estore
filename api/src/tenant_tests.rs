@@ -39,7 +39,13 @@ fn test_db_url() -> Option<String> {
 struct Ctx {
     db: PgPool,
     app: Router,
+    /// For tests that drive module functions directly (payments_tests).
+    state: AppState,
 }
+
+/// Saved payment methods, order lists, reorder (PLAN 51–55).
+#[path = "payments_tests.rs"]
+mod payments;
 
 async fn ctx() -> Option<Ctx> {
     let url = test_db_url()?;
@@ -74,7 +80,7 @@ async fn ctx() -> Option<Ctx> {
         http,
         cfg: Arc::new(cfg),
     };
-    Some(Ctx { db, app: crate::routes::app(state) })
+    Some(Ctx { db, app: crate::routes::app(state.clone()), state })
 }
 
 fn tag() -> String {

@@ -2197,6 +2197,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dotenvy",
+ "flate2",
  "hex",
  "hmac",
  "http-body-util",

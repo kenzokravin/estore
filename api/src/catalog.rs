@@ -44,6 +44,13 @@ pub struct Variant {
     pub compare_at: Option<Money>,
     pub in_stock: bool,
     pub stock: i32,
+    /// GTIN-8/12/13/14 when assigned (PLAN 39) — storefront JSON-LD + agent feeds.
+    pub gtin: Option<String>,
+    #[serde(skip)]
+    pub weight_g: Option<i32>,
+    /// Live sale setting this price (agent feeds add its effective dates).
+    #[serde(skip)]
+    pub sale_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -104,6 +111,8 @@ pub struct VariantRow {
     pub price: i64,
     pub compare_at: Option<i64>,
     pub stock: i32,
+    pub gtin: Option<String>,
+    pub weight_g: Option<i32>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -117,7 +126,7 @@ struct ImageRow {
 }
 
 const PRODUCT_COLS: &str = "id, slug, title, subtitle, description_html, specs, featured, badges, seo_title, seo_description, og_image";
-const VARIANT_COLS: &str = "id, product_id, sku, options, price, compare_at, stock";
+const VARIANT_COLS: &str = "id, product_id, sku, options, price, compare_at, stock, gtin, weight_g";
 
 /// Operator contract pricing.
 #[derive(Debug, Clone)]
@@ -373,15 +382,19 @@ pub async fn products_full(db: &PgPool, pricing: &mut Pricing, ids: &[Uuid]) -> 
         let variants_out = vs
             .iter()
             .map(|v| {
-                let (price, compare_at) = pricing.variant(v);
+                let e = pricing.effective(v);
+                let cur = &pricing.currency;
                 Variant {
                     id: v.id,
                     sku: v.sku.clone(),
                     options: v.options.clone(),
-                    price,
-                    compare_at,
+                    price: Money::new(e.price, cur),
+                    compare_at: e.compare_at.map(|c| Money::new(c, cur)),
                     in_stock: v.stock > 0,
                     stock: v.stock,
+                    gtin: v.gtin.clone(),
+                    weight_g: v.weight_g,
+                    sale_id: e.sale.map(|s| s.sale_id),
                 }
             })
             .collect();

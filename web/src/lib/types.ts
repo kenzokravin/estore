@@ -23,6 +23,8 @@ export type Variant = {
 	compare_at: Money | null;
 	in_stock: boolean;
 	stock: number;
+	/** GTIN-8/12/13/14 when assigned (PLAN 39). */
+	gtin?: string | null;
 };
 
 export type Product = ProductSummary & {

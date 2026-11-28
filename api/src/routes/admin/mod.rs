@@ -1,6 +1,7 @@
 //! Admin API. Hidden: noindex/no-store on every response, unauthenticated → 404,
 //! login rate-limited, every mutation audited in-transaction.
 
+mod agents;
 mod catalog;
 mod commerce;
 mod content;
@@ -69,6 +70,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(users::router())
         .merge(sessions::router())
         .merge(newsletter_stats::router())
+        .merge(agents::router())
+        .merge(crate::routes::payment_methods::admin_router())
         .layer(axum::middleware::from_fn_with_state(state, crate::guard::invalidate_on_write))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("x-robots-tag"),

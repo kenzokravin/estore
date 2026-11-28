@@ -66,7 +66,7 @@ pub struct Paged<T> {
 }
 
 /// Comma list → trimmed, de-duplicated values (capped). `None` when empty so SQL skips the filter.
-fn csv(s: Option<&str>) -> Option<Vec<String>> {
+pub fn csv(s: Option<&str>) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for v in s.unwrap_or_default().split(',').map(str::trim).filter(|v| !v.is_empty()).take(20) {
         let v: String = v.chars().take(60).collect();
@@ -81,7 +81,7 @@ const RELEVANCE: &str = "ts_rank(p.search, websearch_to_tsquery('english', $2)) 
 const FEATURED: &str = "p.featured DESC, p.sort, p.created_at DESC, p.id";
 
 /// Sort whitelist → static SQL fragment (SECURITY.md S8). `None` = unknown value (422).
-fn sort_sql(sort: Option<&str>, has_q: bool) -> Option<&'static str> {
+pub fn sort_sql(sort: Option<&str>, has_q: bool) -> Option<&'static str> {
     Some(match sort.unwrap_or("") {
         "" | "relevance" if has_q => RELEVANCE,
         "" | "relevance" | "featured" => FEATURED,
@@ -195,13 +195,6 @@ async fn list_products(
     let in_stock = q.in_stock.filter(|f| *f);
     let on_sale = q.on_sale.filter(|f| *f);
 
-    let page_sql = format!(
-        "{LIST_CTE},
-        m AS (SELECT product_id, min(eff) AS min_eff FROM vflag
-              WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY product_id)
-        SELECT p.id, count(*) OVER () FROM m JOIN products p ON p.id = m.product_id
-        ORDER BY {order} LIMIT $10 OFFSET $11"
-    );
     let facet_sql = format!(
         "{LIST_CTE}
         SELECT
@@ -223,19 +216,18 @@ async fn list_products(
           (SELECT count(DISTINCT product_id) FROM vflag WHERE in_stock AND coll_ok AND s_ok AND c_ok AND sa_ok AND pr_ok),
           (SELECT count(DISTINCT product_id) FROM vflag WHERE on_sale AND coll_ok AND s_ok AND c_ok AND st_ok AND pr_ok)"
     );
-    let page_q = sqlx::query_as::<_, (Uuid, i64)>(&page_sql)
-        .bind(&colls)
-        .bind(&term)
-        .bind(featured)
-        .bind(&sizes)
-        .bind(&colours)
-        .bind(in_stock)
-        .bind(on_sale)
-        .bind(price_min)
-        .bind(price_max)
-        .bind(per)
-        .bind((page - 1) * per)
-        .fetch_all(&st.db);
+    let filter = Filter {
+        collections: colls.clone(),
+        term: term.clone(),
+        featured,
+        sizes: sizes.clone(),
+        colours: colours.clone(),
+        in_stock,
+        on_sale,
+        price_min_aud: price_min,
+        price_max_aud: price_max,
+    };
+    let page_q = search_ids(&st.db, &filter, order, per, (page - 1) * per);
     let facet_q = sqlx::query_as::<_, (Value, Value, Value, Option<i64>, Option<i64>, i64, i64)>(&facet_sql)
         .bind(&colls)
         .bind(&term)
@@ -247,10 +239,7 @@ async fn list_products(
         .bind(price_min)
         .bind(price_max)
         .fetch_one(&st.db);
-    let (rows, f) = tokio::try_join!(page_q, facet_q)?;
-
-    let total = rows.first().map(|r| r.1).unwrap_or(0);
-    let ids: Vec<Uuid> = rows.into_iter().map(|r| r.0).collect();
+    let ((ids, total), f) = tokio::try_join!(page_q, async { facet_q.await.map_err(AppError::from) })?;
     let org = approved_org(&st.db, c.as_ref()).await?;
     let mut pricing = Pricing::load(&st.db, &currency, org).await?;
     let items = catalog::summaries(&st.db, &mut pricing, &ids).await?;
@@ -264,6 +253,48 @@ async fn list_products(
         on_sale: f.6,
     };
     Ok(Json(ProductList { items, total, page, per_page: per, facets }))
+}
+
+/// Product filters shared by the shop list and the agent catalog / MCP search (one SQL path).
+/// Prices are AUD minor units (effective price, live sales applied).
+#[derive(Debug, Default, Clone)]
+pub struct Filter {
+    pub collections: Option<Vec<String>>,
+    pub term: Option<String>,
+    pub featured: Option<bool>,
+    pub sizes: Option<Vec<String>>,
+    pub colours: Option<Vec<String>>,
+    pub in_stock: Option<bool>,
+    pub on_sale: Option<bool>,
+    pub price_min_aud: Option<i64>,
+    pub price_max_aud: Option<i64>,
+}
+
+/// Matching product ids (page) + total, ordered by a whitelisted `sort_sql` fragment.
+pub async fn search_ids(db: &sqlx::PgPool, f: &Filter, order: &'static str, limit: i64, offset: i64) -> AppResult<(Vec<Uuid>, i64)> {
+    let sql = format!(
+        "{LIST_CTE},
+        m AS (SELECT product_id, min(eff) AS min_eff FROM vflag
+              WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY product_id)
+        SELECT p.id, count(*) OVER () FROM m JOIN products p ON p.id = m.product_id
+        ORDER BY {order} LIMIT $10 OFFSET $11"
+    );
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(&sql)
+        .bind(&f.collections)
+        .bind(&f.term)
+        .bind(f.featured.filter(|x| *x))
+        .bind(&f.sizes)
+        .bind(&f.colours)
+        .bind(f.in_stock.filter(|x| *x))
+        .bind(f.on_sale.filter(|x| *x))
+        .bind(f.price_min_aud)
+        .bind(f.price_max_aud)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(db)
+        .await?;
+    let total = rows.first().map(|r| r.1).unwrap_or(0);
+    Ok((rows.into_iter().map(|r| r.0).collect(), total))
 }
 
 /// "You May Also Like": admin-pinned → co-purchased (order_items co-occurrence) → same collection →

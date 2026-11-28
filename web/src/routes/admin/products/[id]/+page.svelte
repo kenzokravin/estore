@@ -4,7 +4,8 @@
 	import { goto } from '$app/navigation';
 	import { adm, upload } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
-	import { CURRENCIES } from '$lib/currency';
+	import { CURRENCIES, WHOLE_UNITS } from '$lib/currency';
+	import { gtinCheck } from '$lib/admin/gtin';
 	import RichText from '$lib/admin/RichText.svelte';
 	import SeoFields from '$lib/admin/SeoFields.svelte';
 	import History from '$lib/admin/History.svelte';
@@ -21,6 +22,7 @@
 		compare_at_aud: number | null;
 		stock: number;
 		prices: Record<string, number>;
+		gtin?: string | null;
 	};
 	type ProductIn = {
 		id?: string;
@@ -113,8 +115,11 @@
 	const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 	const otherCurrencies = CURRENCIES.filter((c) => c !== 'AUD');
 	const zeroDec = (c: string) => c === 'JPY' || c === 'KRW';
-	const toMajor = (minor: number | null | undefined, c = 'AUD') => (minor == null ? '' : zeroDec(c) ? String(minor) : (minor / 100).toFixed(2));
-	const toMinor = (v: string, c = 'AUD') => (v.trim() === '' ? null : Math.round(Number(v) * (zeroDec(c) ? 1 : 100)));
+	// IDR/TWD: Stripe charges whole units only, so overrides are whole numbers (PLAN 50).
+	const toMajor = (minor: number | null | undefined, c = 'AUD') =>
+		minor == null ? '' : zeroDec(c) ? String(minor) : WHOLE_UNITS.has(c) ? String(Math.round(minor / 100)) : (minor / 100).toFixed(2);
+	const toMinor = (v: string, c = 'AUD') =>
+		v.trim() === '' ? null : WHOLE_UNITS.has(c) ? Math.round(Number(v)) * 100 : Math.round(Number(v) * (zeroDec(c) ? 1 : 100));
 	const key = (o: Record<string, string>) => JSON.stringify(Object.entries(o).sort());
 
 	/** Rebuild variant matrix from options, preserving existing rows by option combo. */
@@ -205,6 +210,11 @@
 		if (!p) return;
 		if (p.images.some((i) => !i.alt.trim())) {
 			err = 'Every image needs alt text.';
+			return;
+		}
+		const badGtin = p.variants.find((v) => ['invalid', 'typing'].includes(gtinCheck(v.gtin ?? '').state));
+		if (badGtin) {
+			err = `${badGtin.sku}: ${gtinCheck(badGtin.gtin ?? '').message}`;
 			return;
 		}
 		saving = true;
@@ -323,9 +333,10 @@
 					</div>
 					<div class="scroll">
 						<table class="a-table vt">
-							<thead><tr><th>Variant</th><th>SKU<Info term="sku" /></th><th>Price AUD</th><th>Compare At<Info term="compare_at" /></th><th>Stock<Info term="stock_level" /></th><th>FX<Info term="price_override" /></th></tr></thead>
+							<thead><tr><th>Variant</th><th>SKU<Info term="sku" /></th><th>Price AUD</th><th>Compare At<Info term="compare_at" /></th><th>Stock<Info term="stock_level" /></th><th>GTIN<Info term="gtin" /></th><th>FX<Info term="price_override" /></th></tr></thead>
 							<tbody>
 								{#each p.variants as v, i (key(v.options))}
+									{@const g = gtinCheck(v.gtin ?? '')}
 									<tr>
 										<td>{Object.values(v.options).join(' / ') || 'Default'}</td>
 										<td><input class="input sm mono" bind:value={v.sku} /></td>
@@ -339,6 +350,20 @@
 												<input class="input sm mono" type="number" min="0" bind:value={v.stock} aria-label="Opening stock for {v.sku}" />
 											{/if}
 										</td>
+										<td class="gtin">
+											<input
+												class="input sm mono"
+												class:bad={g.state === 'invalid'}
+												inputmode="numeric"
+												placeholder="Optional"
+												maxlength="18"
+												aria-label="GTIN for {v.sku}"
+												aria-invalid={g.state === 'invalid'}
+												aria-describedby="gtin-{i}"
+												bind:value={v.gtin}
+											/>
+											<span id="gtin-{i}" class="gmsg {g.state}" aria-live="polite">{g.message}</span>
+										</td>
 										<td>
 											<button type="button" class="link" onclick={() => (expanded = expanded === i ? null : i)}>
 												{Object.keys(v.prices).length ? `${Object.keys(v.prices).length} set` : 'Auto'}
@@ -347,7 +372,7 @@
 									</tr>
 									{#if v.id && adjusting === v.id}
 										<tr class="fx">
-											<td colspan="6">
+											<td colspan="7">
 												<div class="adj">
 													<label class="field"><span>Change (±)</span><input class="mono" inputmode="numeric" placeholder="e.g. -2" bind:value={adjQty} /></label>
 													<label class="field"><span>Reason</span>
@@ -363,8 +388,8 @@
 									{/if}
 									{#if expanded === i}
 										<tr class="fx">
-											<td colspan="6">
-												<p class="hint">Leave blank to auto-convert from AUD at the daily rate with nice rounding.</p>
+											<td colspan="7">
+												<p class="hint">Leave blank to auto-convert from AUD at the daily rate with nice rounding. IDR and TWD are whole units only.</p>
 												<div class="fxgrid">
 													{#each otherCurrencies as c (c)}
 														<label class="field">
@@ -567,6 +592,30 @@
 	}
 	.vt td {
 		padding-right: 6px;
+	}
+	.vt td.gtin {
+		min-width: 150px;
+	}
+	.vt td.gtin .input {
+		width: 100%;
+	}
+	.input.bad {
+		border-color: var(--accent);
+	}
+	.gmsg {
+		display: block;
+		min-height: 14px;
+		margin-top: 2px;
+		font-size: 11px;
+		line-height: 14px;
+		color: var(--grey-2);
+		font-variant-numeric: tabular-nums;
+	}
+	.gmsg.invalid {
+		color: var(--accent);
+	}
+	.gmsg.valid {
+		color: var(--ink);
 	}
 	.input.sm {
 		height: 32px;

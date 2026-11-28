@@ -41,7 +41,11 @@ export const ICONS = {
 	image: 'M2.25 3h11.5v10H2.25zM2.5 11l3.5-3.5 2.75 2.75L10.5 8.5l3 3M10.25 6.25h.01',
 	plus: 'M8 3v10M3 8h10',
 	dot: 'M8 8h.01',
-	monitor: 'M2.25 3h11.5v7.75H2.25zM6 13.25h4M8 10.75v2.5'
+	monitor: 'M2.25 3h11.5v7.75H2.25zM6 13.25h4M8 10.75v2.5',
+	// Agents: robot head (antenna, eyes, ears), plug (platform keys), feed (RSS arcs).
+	agent: 'M3.75 5.5h8.5v7.25h-8.5zM8 5.5V3.25M8 2.5h.01M6.25 8.75h.01M9.75 8.75h.01M6.5 11h3M2.25 8v2.25M13.75 8v2.25',
+	plug: 'M6 2.25v3M10 2.25v3M4.25 5.25h7.5v2.5a3.75 3.75 0 0 1-7.5 0zM8 11.5v2.25',
+	feed: 'M3.25 12.75h.01M3.25 8.25a4.5 4.5 0 0 1 4.5 4.5M3.25 3.25a9.5 9.5 0 0 1 9.5 9.5'
 } as const;
 
 export type IconName = keyof typeof ICONS;

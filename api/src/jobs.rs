@@ -58,6 +58,15 @@ async fn run(st: &AppState) -> anyhow::Result<()> {
     if let Err(e) = agent::release_stale(st).await {
         tracing::warn!(error = %e, "acp stale-session release failed");
     }
+    // Agentic commerce: traffic counters → daily table; 24 h idempotency window; 90 d failure log.
+    if let Err(e) = agent::traffic::flush(&st.db).await {
+        tracing::warn!(error = %e, "agent traffic flush failed");
+    }
+    sqlx::query("DELETE FROM agent_idempotency WHERE created_at < now() - interval '24 hours'").execute(&st.db).await?;
+    sqlx::query("DELETE FROM agent_failures WHERE at < now() - interval '90 days'").execute(&st.db).await?;
+    if let Err(e) = crate::reorder::expire_stale(st).await {
+        tracing::warn!(error = %e, "stale reorder expiry failed");
+    }
 
     let due: Vec<(Uuid,)> = sqlx::query_as(
         "UPDATE campaigns SET status = 'sending' WHERE status = 'scheduled' AND scheduled_at <= now() RETURNING id",

@@ -91,6 +91,7 @@
 				offers: p.variants.map((v) => ({
 					'@type': 'Offer',
 					sku: v.sku,
+					...(v.gtin ? { gtin: v.gtin } : {}),
 					name: Object.values(v.options).join(' / '),
 					price: v.price.amount / (['JPY', 'KRW'].includes(v.price.currency) ? 1 : 100),
 					priceCurrency: v.price.currency,

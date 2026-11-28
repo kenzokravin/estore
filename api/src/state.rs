@@ -57,6 +57,11 @@ impl RateLimiter {
     }
 
     pub fn check(&self, key: &str) -> bool {
+        self.check_max(key, self.max)
+    }
+
+    /// Same window, caller-supplied ceiling (per-platform limits stored in the DB).
+    pub fn check_max(&self, key: &str, max: u32) -> bool {
         let mut hits = self.hits.lock().expect("limiter poisoned");
         let now = Instant::now();
         if hits.len() > 50_000 {
@@ -67,7 +72,7 @@ impl RateLimiter {
             *e = (now, 0);
         }
         e.1 += 1;
-        e.1 <= self.max
+        e.1 <= max
     }
 
     pub fn ip(&self, ip: Option<IpAddr>) -> Result<(), AppError> {
@@ -84,7 +89,11 @@ pub struct Limits {
     pub codes: RateLimiter,        // discount code attempts
     pub checkout: RateLimiter,     // card-testing protection
     pub forms: RateLimiter,        // subscribe / contact / apply / register
-    pub agent: RateLimiter,        // ACP + MCP
+    pub agent: RateLimiter,        // MCP (+ legacy ACP) per IP
+    pub agent_read: RateLimiter,   // tier 0 discovery GETs per IP
+    pub agent_link_ip: RateLimiter, // tier 1 checkout links per IP
+    pub agent_link_session: RateLimiter, // tier 1 checkout links per MCP session
+    pub agent_platform: RateLimiter, // tier 2, per platform (ceiling from agent_platforms)
     pub lockout_notice: RateLimiter, // S5: at most one lockout email per account per hour
 }
 
@@ -98,6 +107,10 @@ impl Default for Limits {
             checkout: RateLimiter::new(5, 60),
             forms: RateLimiter::new(5, 60),
             agent: RateLimiter::new(60, 60),
+            agent_read: RateLimiter::new(120, 60),
+            agent_link_ip: RateLimiter::new(10, 600),
+            agent_link_session: RateLimiter::new(5, 600),
+            agent_platform: RateLimiter::new(120, 60),
             lockout_notice: RateLimiter::new(1, 3600),
         }
     }

@@ -37,6 +37,7 @@ imagesize = "0.13"
 time = "0.3"
 moka = { version = "0.12", features = ["future"] }
 ring = "0.17"
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [dev-dependencies]

@@ -68,6 +68,17 @@ export const NAV: NavGroup[] = [
 		items: [{ href: '/admin/finance', label: 'Finance', icon: 'coins', superOnly: true }]
 	},
 	{
+		// PLAN 38: agentic commerce — the store's main mission. Superadmin only.
+		id: 'agents',
+		label: 'Agents',
+		icon: 'agent',
+		items: [
+			{ href: '/admin/agents', label: 'Agent Dashboard', icon: 'chart', superOnly: true },
+			{ href: '/admin/agents/platforms', label: 'Platforms', icon: 'plug', superOnly: true },
+			{ href: '/admin/agents/feed', label: 'Feed Quality', icon: 'feed', superOnly: true }
+		]
+	},
+	{
 		id: 'system',
 		label: 'System',
 		icon: 'gear',

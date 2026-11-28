@@ -65,13 +65,6 @@
 	</div>
 </section>
 
-<nav class="quick wrap" aria-label="Quick Links">
-	<a class="btn" href="/shop">Shop All</a>
-	<a class="btn ghost" href="/collections">Collections</a>
-	<a class="btn ghost" href="/journal">Journal</a>
-	<a class="btn ghost" href="/operators">Commercial Accounts</a>
-</nav>
-
 <nav class="blocks" aria-label="Explore">
 	<div class="row duo">
 		{#each duo as t (t.href)}
@@ -227,22 +220,8 @@
 		white-space: nowrap;
 	}
 	.cta {
+		/* Inside the tile link: clicks fall through to it; hover styling is the button's own (.btn.light:hover). */
 		margin-top: clamp(16px, 2vw, 24px);
-		pointer-events: none; /* the whole tile is the link */
-	}
-	@media (hover: hover) {
-		.tile:hover .cta {
-			background: transparent;
-			color: var(--white);
-			border-color: var(--white);
-		}
-	}
-	.quick {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: center;
-		gap: 10px;
-		padding-block: clamp(20px, 3vw, 32px);
 	}
 	.tile:focus-visible {
 		outline-offset: -4px;

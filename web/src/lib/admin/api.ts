@@ -43,12 +43,17 @@ export const adm = {
 	del: <T>(path: string) => guard(() => call<T>('DELETE', `/api/admin${path}`))
 };
 
+/** Images → `Image`; PDF receipts → `{ url, kind: 'pdf', bytes }` (same `url` field). */
 export async function upload(file: File): Promise<import('$lib/types').Image> {
 	const fd = new FormData();
 	fd.append('file', file);
 	const res = await fetch('/api/admin/uploads', { method: 'POST', body: fd, credentials: 'same-origin' });
 	if (res.status === 401 || res.status === 404) await guard(() => Promise.reject(new ApiFail(res.status, 'unauthorized', 'Session expired')));
-	if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+	if (!res.ok) {
+		// Surface the api's reason (e.g. S23: "This PDF contains active content…").
+		const msg = await res.json().then((b) => b?.error?.message as string | undefined, () => undefined);
+		throw new Error(msg ?? `Upload failed (${res.status})`);
+	}
 	return res.json();
 }
 

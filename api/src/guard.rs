@@ -45,6 +45,11 @@ pub async fn origin_check(State(st): State<AppState>, req: Request, next: Next) 
 }
 
 pub async fn global_limit(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    // Tier-2 ACP traffic arrives from a few platform IPs at volume: it has its own per-platform limit
+    // (and failed auth is limited per IP) in `routes::agent::platform`.
+    if req.uri().path().starts_with("/agent/acp/") {
+        return next.run(req).await;
+    }
     let (parts, body) = req.into_parts();
     let ip = client_info(&parts).ip;
     if let Err(e) = st.limits.global.ip(ip) {
@@ -129,6 +134,22 @@ pub async fn invalidate_on_write(State(st): State<AppState>, req: Request, next:
     }
     res
 }
+
+/// S23: headers for locally served uploads (`/api/uploads/*`, the dev/no-bucket media origin):
+/// never sniffed, sandboxed if opened directly, same-site only, and documents always download.
+pub async fn media_headers(req: Request, next: Next) -> Response {
+    let pdf = req.uri().path().to_ascii_lowercase().ends_with(".pdf");
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox; default-src 'none'"));
+    h.insert(header::HeaderName::from_static("cross-origin-resource-policy"), HeaderValue::from_static("same-site"));
+    if pdf {
+        h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment; filename=\"receipt.pdf\""));
+    }
+    res
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -119,16 +119,94 @@ CRUD (`GET list`, `GET :id`, `POST`, `PUT :id`, `DELETE :id`): `products` (incl.
 - **Discounts**: `min_spend_aud`, `product_ids`, `collection_ids`, `uses`. **Posts**: `publish_at`, `status: scheduled` (= published + future date), `seo{}`. **Pages**: GET/PUT by slug or id; PUT to an unknown slug creates it. **Campaigns**: `send_at`; blocks `button{text,url}` (or `label/href`); `POST :id/send {send_at?}` schedules when future; `POST :id/test {email}`; list `opens/clicks` are ratios. **Collections**: PUT without `product_ids` keeps membership.
 - **Settings**: GET/PUT accept the UI shape (`shipping.{standard,express,free_threshold,operator}_aud`, `welcome_discount_percent`, `affiliate_default_discount/commission`) plus raw keys.
 - **Analytics**: `from`/`to` accept `YYYY-MM-DD` (inclusive) or RFC 3339; `channel` is the display label (`AI Assistant`), `channel_key` the slug. `GET /analytics.csv`.
-- **Uploads**: JPEG/PNG/WebP only (magic bytes), ≤ 10 MB, re-encoded (metadata stripped) to 640/1280/1920/≤2400 px; returns `Image` with `srcset`. SVG rejected.
+- **Uploads**: JPEG/PNG/WebP only (magic bytes), ≤ 10 MB, re-encoded (metadata stripped) to 640/1280/1920/≤2400 px; returns `Image` with `srcset`. SVG rejected. **PDF receipts (S23)**: `%PDF-` files are screened (`api/src/pdf.rs`): any `/JavaScript /JS /OpenAction /Launch /EmbeddedFile /AA /RichMedia /XFA` name (incl. `#xx`-escaped) in the file or inside any FlateDecode stream → 400 `pdf_rejected` (audited `upload.rejected`); undecodable/other-filtered streams, encryption and > 16 MB decompressed per stream are rejections too. Accepted → `{ url, kind: 'pdf', bytes }`, random key `YYYY/MM/<uuid>.pdf`, stored with `Content-Disposition: attachment`. Local `/api/uploads/*` responses send `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cross-Origin-Resource-Policy: same-site` (+ attachment for PDFs).
 - **Other admin**: `subscribers` (+ `DELETE :id` = unsubscribe, `.csv`), `messages` (+ `POST :id/handled`), `admins` (superadmin; see Admin users below), `orgs/:id/prices` PUT `[{variant_id, price, moq}]`, `affiliates/payouts.csv`, `affiliates/:id/payout {reference}`, `returns/:id/{approve,reject,refund}`, `campaigns/:id/preview` (HTML).
 - **Customer/partner extras**: `/api/account/{orders (items = count, lines = detail), returns}`, `/api/operators/apply` (anonymous form), `/api/operator/{me,org,catalog,orders,members}`, `/api/affiliates/apply`, `/api/affiliate/me` (Dash shape), `/api/cart/{bulk,reorder/:order_id,clear}`.
 - **Rich text**: `[[product:slug]]` in any admin rich text renders to `<a class="product-card-inline" data-product="slug" href="/products/slug"><img …><span class="pc-title">…</span><span class="pc-price">…</span></a>` before sanitising.
 - **Errors**: 429 `rate_limited`; 403 on cross-site non-GET (Origin / Sec-Fetch-Site); cart qty 1–99; JSON shape errors from axum extractors are plain-text 422.
 
-## Agent endpoints (no `/api` prefix, served by api)
+## Agent endpoints (no `/api` prefix, served by api) — PLAN 35–39
 
-`GET /llms.txt`, `GET /agent`, `/agent/catalog.json`, `/agent/policies.json`, `POST /agent/acp/checkout_sessions`, `POST /agent/acp/checkout_sessions/:id`, `POST .../:id/complete`, `POST .../:id/cancel`, `POST /agent/mcp`.
-All responses carry `X-Robots-Tag: noindex`.
+Code: `api/src/routes/agent/{mod,feed,mcp,tier1,acp,platform,traffic}.rs`. Every response carries `X-Robots-Tag: noindex` and is data only (S14): catalogue facts written by Southstar, never customer-authored text, never instructions. `currency` = any of `AUD NZD JPY SGD HKD KRW EUR USD CAD GBP THB MYR IDR PHP TWD` (unknown → AUD). Prices are always server-side (S1).
+
+### Tier 0 — Discover (keyless, 120 req/min per IP)
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/llms.txt` | Plain-text guide: tiers, endpoints, currencies, auth headers, how to buy |
+| GET | `/agent` | JSON index: `tiers`, `endpoints`, `catalog_filters`, `protocols.acp` (auth scheme), `protocols.mcp` (version, tool names) |
+| GET | `/agent/catalog.json` | `?currency&q&collection&size&colour&in_stock&on_sale&price_min&price_max&sort&page&per_page` (filters = the shop facet query `routes::public::search_ids`, same semantics as `GET /api/products`; price bounds in request-currency minor units; `per_page` ≤ 250, default 100) → `{ currency, generated_at, total, page, per_page, count, next_page, brand, ships_to, items: AgentItem[] }`; 400 `invalid_sort` |
+| GET | `/agent/feed.xml` | Google Merchant RSS 2.0 (`xmlns:g`), one `<item>` per variant: `id` (SKU), `item_group_id`, `title`, `description`, `link`, `image_link` + ≤ 10 `additional_image_link`, `condition`, `availability`, `price` (regular), `sale_price` + `sale_price_effective_date` (ISO interval from the live sale), `brand`, `mpn` (SKU), `gtin` **or** `identifier_exists=no`, `google_product_category`, `product_type` (`Southstar > <collection>`), `size`, `color`, `material`, `age_group`/`gender`/`size_system` (apparel = has a Size option), `shipping_weight`, `shipping` ×2 (AU Standard/Express), `free_shipping_threshold`. `?currency=` |
+| GET | `/agent/products/{slug}` | One `AgentItem` (`?currency=`); 404 |
+| GET | `/agent/stock?skus=a,b` | SKUs or variant ids (≤ 20) → `{ items: [{sku, variant_id, product_slug, in_stock, available}], unknown: [] }` |
+| GET | `/agent/collections.json` | `{ items: [{slug, title, description, google_product_category, products, url, catalog}] }` |
+| GET | `/agent/policies.json` | `?currency=` → shipping (AU only, Standard/Express in currency + AUD, free threshold), returns (30 days), payments, GST, contact, terms, privacy |
+
+Feeds/JSON GETs: 60 s in-process cache + weak `ETag` (SHA-256 of the body) + `Cache-Control: public, max-age=300, stale-while-revalidate=600`; `If-None-Match` → 304.
+
+```ts
+type AgentItem = {
+  id; item_group_id; slug; title; subtitle; description /* plain, ≤ 5000 */; brand: 'Southstar';
+  url; canonical_url; image_link; additional_image_links: string[]; images: {url, alt, width, height}[];   // absolute URLs, all images
+  google_product_category: number | null; product_type: string; collections: {slug, title}[];
+  condition: 'new'; age_group: 'adult' | null; gender: 'unisex' | null; size_system: 'AU' | null;
+  material: string | null;            // spec "Material" or "Fabric"
+  specs: {key, value}[]; options: {name, values}[]; size_chart: SizeChart | null;
+  price_from: Money; availability: 'in_stock' | 'out_of_stock';
+  variants: { variant_id; sku; mpn; gtin: string | null; identifier_exists: boolean; title; options; size; color; material;
+    price: Money /* pay now */; regular_price: Money; sale_price: Money | null; sale_price_effective_date: {start, end} | null;
+    availability; inventory_quantity; url /* ?variant= */; image_link; shipping_weight_g: number | null }[];
+  shipping: { country: 'AU'; carrier; services: [{id, title, price: Money, business_days: {min, max}}]; free_standard_over: Money; international: false };
+  return_policy: { days: 30; country: 'AU'; url }; seller: { name, url }; checkout: { tier1: 'mcp:create_checkout', tier2: 'acp' };
+};
+```
+
+### MCP — `POST /agent/mcp` (60 req/min per IP)
+
+JSON-RPC 2.0, streamable HTTP, single JSON response (GET → 405, `DELETE` ends the session). Protocol `2025-06-18` (also accepts `2025-03-26`, `2024-11-05`). `initialize` returns header `Mcp-Session-Id`; `clientInfo.name` is remembered 24 h as the agent name (else the User-Agent family). Batch arrays → `-32600`; unknown tool → `-32602`. Tool results: `content[0].text` (JSON) + `structuredContent`; tool failures are `isError: true` with a safe message (internal errors never leak). Every tool has `additionalProperties: false` schemas and `annotations`.
+
+| Tool | Input | Output |
+|---|---|---|
+| `search_products` | `query?, collection?, size?, colour?, in_stock?, on_sale?, min_price?, max_price?` (whole currency units), `sort?, currency?, limit?` (≤ 25) | `{ total, currency, items: [{slug, title, subtitle, price_from, compare_at, on_sale, in_stock, sizes, colours, sizes_in_stock, material, url, image}] }` |
+| `get_product` | `slug` or `sku`, `currency?` | `AgentItem` |
+| `check_stock` | `skus: string[]` (1–20) | same as `/agent/stock` |
+| `get_size_chart` | `slug` | `{ product, slug, unit, columns, rows, length_columns }` or `size_chart: null` + note |
+| `get_policies` | `currency?` | `/agent/policies.json` |
+| `list_collections` | — | `/agent/collections.json` |
+| `create_checkout` | `items: [{sku \| variant_id, qty}]` (≤ 10 lines, qty 1–10, ≤ 20 units; duplicates merged), `currency?`, `email?` | Tier 1 (below) |
+
+### Tier 1 — Open checkout (keyless)
+
+`create_checkout` prices on the server (`cart::price_lines`, live sales applied), checks stock and Stripe's per-currency minimum (`money::stripe_amount`), then creates a **hosted** Stripe Checkout Session (`expires_at` = 24 h, AU shipping only, Standard free over the threshold + Express, automatic tax, `metadata[channel]=agentic`, `metadata[agent_tier]=1`). → `{ checkout_url, checkout_id, expires_at, currency, lines: [{sku, variant_id, title, options, qty, unit, line, on_sale}], subtotal, shipping: {standard, express, free_standard, note, countries}, total, tax_note, summary /* human-readable */, next_step }`. The priced snapshot goes into `checkouts`, so the existing webhook/status poll creates the order with `channel=agentic`, `agent_tier=1`, `agent_name`, `source=agent_name`. Every link is a row in `agent_checkouts` (conversion = join on `stripe_session`). Errors (`isError`): unknown SKUs listed, insufficient stock, below minimum, rate limited (10 links / 10 min per IP, 5 per MCP session); when Stripe is unavailable the error also carries `structuredContent.quote` (the server-priced summary) and the attempt is logged to `agent_failures`.
+
+### Tier 2 — Delegated payment (ACP, per-platform key)
+
+`POST /agent/acp/checkout_sessions` · `GET|POST /agent/acp/checkout_sessions/{id}` · `POST …/{id}/complete` · `POST …/{id}/cancel`. Flow unchanged (lock + price once, SPT charge, `in_progress` release, PaymentIntent reuse), plus:
+
+- **Auth** (`platform::auth`): `Authorization: Bearer ssk_…` (SHA-256 lookup; platform active + unexpired, key not retired), `Timestamp` (RFC 3339 or unix seconds, ±300 s), `Signature: base64(HMAC-SHA256(signing_secret, timestamp + "." + raw_body))` (hex, `v1=` prefix and comma-separated lists also accepted; constant-time compare). Unknown/revoked/expired/retired keys all → 401 `unauthorized`; bad signature → 401 `invalid_signature`; skew → 401 `timestamp_out_of_range`. Failed auth is limited per IP; authenticated traffic per platform (`rate_limit_per_min`, 429 + `Retry-After`). ACP paths skip the global per-IP limiter.
+- **Idempotency**: every POST needs `Idempotency-Key` (1–255 visible ASCII; 400 `idempotency_key_required`). First non-5xx response stored 24 h and replayed byte-for-byte with `Idempotent-Replayed: true`; same key + different method/path/body → 409 `{type: "request_not_idempotent", code: "idempotency_conflict"}`; still running → 409 `idempotency_in_progress`; 5xx responses are not stored (retry may re-run). `Request-Id` is echoed.
+- **Scoping**: sessions belong to the creating platform (`acp_sessions.platform_id`); other platforms get 404.
+- **Orders**: `channel=agentic`, `agent_tier=2`, `agent_platform_id`, `agent_name`/`source` = platform name; audit actor `platform:<name>`. Charged amount = `money::stripe_amount(total)` (IDR/TWD whole units; below-minimum → 422 `below_minimum`).
+- **Errors** are ACP objects `{type, code, message}`: `invalid_request` (400/404/409/422, malformed JSON → 400 `invalid_body`), `payment_declined` (402, Stripe's own message is not passed through), `service_unavailable` (503 `payments_unavailable`), `processing_error` (500, generic). Failed completions are logged to `agent_failures`.
+
+### Admin — Agents (superadmin; mutations need step-up and are audited)
+
+| Method | Path | Body / Query | Returns |
+|---|---|---|---|
+| GET | `/api/admin/agents/platforms` | | `{ items: Platform[], signing, endpoint }`; `Platform = { id, name, status: 'active'\|'revoked', rate_limit_per_min, expires_at, created_at, rotated_at, revoked_at, last_used_at, keys: [{id, prefix, created_at, retires_at, active}], orders_30d, revenue_30d_aud, sessions_30d }` |
+| POST | `/api/admin/agents/platforms` | `{ name, rate_limit_per_min? (1–10000, default 120), expires_at? }` | `{ platform, api_key, signing_secret }` — **shown once**; 409 `name_taken` (active names unique) |
+| PUT | `/api/admin/agents/platforms/:id` | `{ name?, rate_limit_per_min?, expires_at? (null clears) }` | `Platform` |
+| POST | `/api/admin/agents/platforms/:id/rotate` | `{ overlap_hours: 0–168 (default 24) }` | `{ platform, api_key, signing_secret, old_keys_retire_at }`; 409 `revoked` |
+| POST | `/api/admin/agents/platforms/:id/revoke` | | `Platform` (all keys stop immediately) |
+| GET | `/api/admin/agents/dashboard` | `from, to` (`YYYY-MM-DD`, Sydney, default last 30 days, ≤ 2 years) | `{ totals: {orders, revenue_aud, share_of_orders_pct, share_of_revenue_pct, aov_aud, failures}, tiers: [{tier, label, orders, revenue_aud, conversion_pct, links/paid/failed/abandoned \| sessions/completed/canceled}], platforms: [...], agents: [{agent, links, failed, paid, revenue_aud, conversion_pct}], top_products: [{slug, title, units, revenue_aud}], problems: [{kind: 'failed'\|'abandoned', at, tier, who, code, ref, total_aud}], traffic: [{agent, hits, endpoints}], series: {grain: 'day', labels, tier1_orders, tier2_orders, revenue_aud, links, hits} }` |
+| GET | `/api/admin/agents/feed-quality` | `filter=all\|needs_work\|images\|size_chart\|specs\|material\|description\|category\|gtin` | `{ threshold: 70, summary: {products, avg_score, below_threshold, variants, missing_gtin, gtin_coverage_pct}, items: [{product_id, slug, title, status, score, images, description_len, specs, has_material, has_size_chart, needs_size_chart, variants, missing_gtin, google_category, issues: [{key, label, level: 'warn'\|'nudge'}]}] }` — scoring = view `agent_feed_quality` |
+| POST | `/api/admin/gtin/validate` | `{ gtin }` (both roles) | `{ valid, gtin, kind }` or `{ valid: false, message }` |
+| GET | `/api/admin/gtin.csv` | (both roles) | `sku,gtin,product,options,status` |
+| POST | `/api/admin/gtin/import` | `{ csv, dry_run? }` (header needs `sku`,`gtin`; blank gtin clears; ≤ 2 MB / 20k rows) | `{ ok, dry_run, updated, would_update, unchanged, errors: [{line, sku, message}], changes: [{sku, from, to}] }` — all-or-nothing, audited `gtin.import` |
+
+Audit actions: `agent_platform.create|update|rotate|revoke` (no key material), `gtin.import`, `agent.checkout_link` (actor `agent:<name>`).
+
+Catalogue changes: products editor variants accept/return `gtin` (normalised, check-digit validated → 422 `invalid_gtin`; used elsewhere → 409 `gtin_taken`); IDR/TWD overrides must be whole units (422 `invalid_price`). Collections accept/return `google_category` (taxonomy id). Public `Variant` gains `gtin`.
 
 ## Phase 2 (finance/inventory/sales)
 
@@ -336,7 +414,7 @@ Errors: 409 `last_superadmin` (demoting/deactivating the last active superadmin 
 ### Dashboard To-Do (FINANCE 31–34)
 
 - `GET /todo` → `{ items: [{ fingerprint, urgency: 'critical'|'high'|'normal'|'low', source, title, detail, issued_at, href, entity_type, entity_id, cleared: null | { action: 'dismiss'|'snooze', until, at, by } }], counts: { critical, high, normal, low }, cleared, computed_at }`. Sorted urgency → oldest. `counts` exclude cleared items. One `UNION ALL` query per role, cached 30 s (invalidated by the actions below). `fingerprint = source:entity_id:urgency`. `href` may be `mailto:` (contact messages).
-- Sources: critical `dispute_due`\*, `order_flagged`, `webhook_failed`\*, `invoice_stuck`, `sale_loss`; high `refund_pending` (admins see only ≤ threshold, not repeat-flagged), `unshipped` (> 2 Sydney business days), `out_of_stock`, `acp_released`\*; normal `low_stock`, `operator_pending`, `affiliate_pending`, `contact_unanswered` (> 24 h), `po_overdue`, `sale_ending` (< 24 h), `affiliate_fraud` (self-referrals, 30 d); low `dead_stock` (monthly aggregate), `payout_unreconciled`\*, `post_overdue` (draft past its publish date), `commissions_payable`\* (monthly aggregate). \* superadmin only. Agent sources (decision 38) aren't built yet — each source is one static SQL branch in `api/src/routes/admin/todo.rs`.
+- Sources: critical `dispute_due`\*, `order_flagged`, `webhook_failed`\*, `invoice_stuck`, `sale_loss`; high `refund_pending` (admins see only ≤ threshold, not repeat-flagged), `unshipped` (> 2 Sydney business days), `out_of_stock`, `acp_released`\*; normal `low_stock`, `operator_pending`, `affiliate_pending`, `contact_unanswered` (> 24 h), `po_overdue`, `sale_ending` (< 24 h), `affiliate_fraud` (self-referrals, 30 d); low `dead_stock` (monthly aggregate), `payout_unreconciled`\*, `post_overdue` (draft past its publish date), `commissions_payable`\* (monthly aggregate). \* superadmin only. Agent sources (decision 38, superadmin): critical `agent_failure_spike` (≥ 5 failed agent checkouts in the last hour, one item per Sydney day); normal `agent_key_expiring` (platform expires within 14 days), `agent_key_unused` (no request in 30 days); low `feed_quality` (monthly aggregate: active products scoring < 70). Each source is one static SQL branch in `api/src/routes/admin/todo.rs`.
 - `POST /todo/:fingerprint/dismiss` → `{ ok, dismissal }` (Done) · `POST /todo/:fingerprint/snooze { days: 1|7 }` · `DELETE /todo/:fingerprint/dismiss` (restore). Dismissals are team-wide. 422 `invalid_fingerprint`, 403 for a source the caller can't see. Audit `todo.dismiss|snooze|restore`.
 - `POST /todo/dismiss-all { fingerprints: string[] }` → `{ ok, dismissed, skipped }` and `POST /todo/restore-all { fingerprints }` → `{ ok, restored, skipped }` (1–500). Only fingerprints on the caller's live list (open for dismiss, cleared for restore) are touched — never "everything server-side". One audit row `todo.dismiss_all` / `todo.restore_all` with the list + count.
 
@@ -369,3 +447,36 @@ Errors: 409 `last_superadmin` (demoting/deactivating the last active superadmin 
 - Unsubscribe links carry `&s=<send token>` → `campaign_sends.unsubscribed_at` + `subscribers.unsubscribed_campaign_id` (fallback: latest send in 30 d). SES bounces / complaints mark the latest send in 7 d.
 - `GET /campaigns` rows add `sends, delivered, opened, opened_human, unique_clicks, unsubscribes, bounces, revenue_aud, orders` (`opens` / `clicks` ratios are now ÷ delivered). Revenue = paid orders by a recipient within 7 days of their first human click.
 - `GET /subscribers/stats?from&to` (both roles; default last 30 days) → `{ from, to, grain, subscribers: { confirmed, pending, unsubscribed, bounced }, period: { new, unsubscribed, net_growth, signups }, sends: { sent, delivered, opened, opened_human, unique_clicks, unsubscribes, bounces, complaints }, rates: { unsubscribe_pct, ctr_pct, ctor_pct, open_pct, open_human_pct, bounce_pct, complaint_pct }, revenue: { newsletter_aud, orders }, welcome: { signups, redeemed, rate_pct }, growth: [{ t, new, unsubscribed }], sources: [{ source, signups, confirmed }] }`.
+
+## Saved Payments & Reordering (PLAN 51–55, 2026-11-28)
+
+Stripe holds every credential. A `SavedMethod` is `{ id, type: card|au_becs_debit|link, brand, last4, exp_month, exp_year, bank_name, is_default, mandate_failed_at, mandate_failure, created_at, expiring, expired }` — never a Stripe id, PAN, BSB or account number. `bank_name` is derived from the BSB prefix; the BSB is not stored. Mounted under `/api` only; **agents (`/agent/*`, ACP, MCP) can never reach these** (`payment_methods::assert_not_agent`, source-scan test).
+
+Retail (customer session):
+- Checkout (`POST /api/checkout`) for a signed-in retail shopper now attaches their Stripe Customer (created lazily, key `cust-customer-<id>`) with `saved_payment_method_options[payment_method_save]=enabled` (Stripe's own "Save for next time" checkbox, opt-in) and `allow_redisplay_filters[]=always`. Guests unchanged (Link on). Operators unchanged.
+- `GET /account/payment-methods` → `{ items: SavedMethod[], reauth_minutes }`
+- `POST /account/payment-methods/:id/default` → `{ ok }`
+- `DELETE /account/payment-methods/:id` → `{ ok }`; S21 `403 reauth_required` if last auth > 15 min (`POST /account/reauth` then retry). Detaches in Stripe; audited.
+- `POST /account/orders/:id/buy-again?currency=` → `{ cart: CartView, added, skipped: [{ title, options, qty, reason }] }` — lines still active + in stock go to the cart (qty capped at stock and 99). Own orders only (`owns_order`), else 404.
+
+Operator org methods (org member session; any member reads, **`org_admin` only** writes → `403 org_admin_only`):
+- `GET /operator/payment-methods` → `{ items, can_manage, invoice_terms, becs_mandate: { text, agreement_url }, payments_configured }`
+- `POST /operator/payment-methods/setup { type: card|au_becs_debit }` → `{ client_secret, type, becs_mandate? }` (SetupIntent on the org's Stripe Customer, key `org-customer-<org>`; card `usage=on_session`, BECS `off_session`). Browser confirms with Stripe.js Payment Element, then:
+- `POST /operator/payment-methods/sync { setup_intent }` → `{ ok, id, items }` (SetupIntent must belong to this org's Stripe Customer, else 404). Org admins are emailed on every add/remove.
+- `POST /operator/payment-methods/:id/default`, `DELETE /operator/payment-methods/:id` (S21 re-auth). Other org's id → 404.
+
+Saved order lists (any org member; audited `order_list.*`):
+- `GET /operator/lists` → `{ items: [{ id, name, created_by, updated_at, units, items: [{ variant_id, qty, sku, options, title, product_slug, active, stock }] }] }`
+- `POST /operator/lists { name, items?: [{variant_id, qty}], from_order?: uuid }` → `{ id, items }` (`409 duplicate_name`, case-insensitive per org)
+- `PUT /operator/lists/:id { name?, items? }` (items replace), `DELETE /operator/lists/:id`
+
+Reorder:
+- `POST /operator/reorder/review { order_id? | list_id?, lines?: [{variant_id, qty}] }` → `{ review: { currency: "AUD", lines: [ReviewLine], subtotal, shipping, total, units, ok }, source, payment: { methods (unexpired), invoice_terms, configured }, role }`. `ReviewLine = { variant_id, product_id, product_slug, title, sku, options, qty, stock, moq, unit, line, was, on_sale, status: ok|below_moq|insufficient_stock|out_of_stock|unavailable, message, alternatives: [{ variant_id, sku, options, stock, unit, moq }] }` — re-priced at today's effective price (contract / org % / live sale, `money::effective`); `was` = unit on the source order; alternatives = other in-stock variants of the same product. Totals count only `ok` lines.
+- `POST /operator/reorder/confirm { lines, payment_method_id? | pay_by_invoice: true, po_number?, idempotency_key (8–80 [A-Za-z0-9_-]), source? }` → `{ status: succeeded|processing|requires_action|invoiced|failed|pending, order_id, order_number, client_secret?, invoice_url?, message?, replayed? }`. Server re-validates everything (`422 reorder_invalid`, `invoice_not_enabled`, `method_expired`, `payments_unavailable`); the key is per customer — a repeat returns the stored outcome (`replayed: true`), one still in flight → `409 in_progress`; a refusal before any order exists frees the key. Order goes through `orders::create` (`pending` / `pending_invoice`, stock locked + reserved, audited with `reorder.confirm` + `payment_method.use`), then an on-session PaymentIntent (`confirm=true`, key `reorder-<order>-pi`, `metadata[reorder_order]`; BECS uses `off_session` under the mandate) or the Net-terms invoice path.
+- `requires_action` → browser runs `stripe.handleNextAction({ clientSecret })`, then `POST /operator/reorder/:order_id/complete` → same result shape. 3DS `return_url` = `/account/operator/reorder?placed=<order_id>`.
+- Webhooks: `payment_intent.*` with `metadata[reorder_order]` settle the order (succeeded → `paid` + ledger; `requires_payment_method`/`canceled` → `failed`, stock released, BECS mandate flagged). `payment_method.attached|updated|automatically_updated|detached`, `setup_intent.succeeded`, `mandate.updated` (inactive) sync `payment_methods`. Job: card reorders pending > 1 h are cancelled and released.
+
+Admin:
+- `GET /api/admin/payment-methods?org_id=|customer_id=` (both roles) → `{ items: SavedMethod[], can_remove }`
+- `DELETE /api/admin/payment-methods/:id` — superadmin + step-up (S21); detached in Stripe; audited.
+- To-Do sources: `becs_mandate_failed` (High), `operator_card_expiring` (Normal; card expired or ending within 30 days, approved orgs).

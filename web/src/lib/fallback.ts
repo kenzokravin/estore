@@ -340,7 +340,7 @@ export const fallback = {
 			socials: { instagram: '#', youtube: '#', facebook: '#', tiktok: '#' },
 			abn: '00 000 000 000',
 			free_shipping_threshold: price(15000, cur),
-			currencies: ['AUD', 'NZD', 'JPY', 'SGD', 'HKD', 'KRW', 'EUR', 'USD', 'CAD', 'GBP']
+			currencies: ['AUD', 'NZD', 'JPY', 'SGD', 'HKD', 'KRW', 'EUR', 'USD', 'CAD', 'GBP', 'THB', 'MYR', 'IDR', 'PHP', 'TWD']
 		};
 	},
 	cart(cur: string): Cart {

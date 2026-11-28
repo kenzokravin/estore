@@ -45,6 +45,13 @@
 		const col = i % 5;
 		return [0.75 + col * 1.25 + (row % 2) * 0.62, 0.8 + row * 1.5] as const;
 	}).filter(([x]) => x < 6.4);
+	// Philippines: sun rays (8) around (3.6, 6) and three stars at the triangle's corners.
+	const PH_RAYS = Array.from({ length: 8 }, (_, i) => (360 / 8) * i);
+	const PH_STARS = [star(1.2, 1.6, 0.62), star(1.2, 10.4, 0.62), star(8.9, 6, 0.62)];
+	// Taiwan: 12-ray white sun in the blue canton.
+	const TW_SUN = star(4, 3, 2.15, 12, 0.6);
+	// Malaysia: 14-point federal star.
+	const MY_STAR = star(6.15, 3.43, 1.45, 14, 0.45);
 </script>
 
 <script lang="ts">
@@ -128,6 +135,35 @@
 		<polygon points={LEAF} fill="#D80621" />
 	{:else if currency === 'GBP'}
 		{@render jack(16, 12)}
+	{:else if currency === 'THB'}
+		<rect width="16" height="12" fill="#A51931" />
+		<rect y="2" width="16" height="8" fill="#F4F5F8" />
+		<rect y="4" width="16" height="4" fill="#2D2A4A" />
+	{:else if currency === 'MYR'}
+		<rect width="16" height="12" fill="#fff" />
+		{#each Array.from({ length: 7 }, (_, i) => i * 2) as i (i)}<rect y={(i * 12) / 14} width="16" height={12 / 14} fill="#CC0001" />{/each}
+		<rect width="8" height={(8 * 12) / 14} fill="#010066" />
+		<circle cx="3.25" cy="3.43" r="2.35" fill="#FFCC00" />
+		<circle cx="3.85" cy="3.43" r="1.95" fill="#010066" />
+		<polygon points={MY_STAR} fill="#FFCC00" />
+	{:else if currency === 'IDR'}
+		<rect width="16" height="6" fill="#CE1126" />
+		<rect y="6" width="16" height="6" fill="#fff" />
+	{:else if currency === 'PHP'}
+		<rect width="16" height="6" fill="#0038A8" />
+		<rect y="6" width="16" height="6" fill="#CE1126" />
+		<polygon points="0,0 10.39,6 0,12" fill="#fff" />
+		<g fill="#FCD116">
+			{#each PH_RAYS as a (a)}<path d="M3.6,6 L3.35,3.9 L3.6,3.55 L3.85,3.9 Z" transform="rotate({a} 3.6 6)" />{/each}
+			<circle cx="3.6" cy="6" r="1.05" />
+			{#each PH_STARS as pts (pts)}<polygon points={pts} />{/each}
+		</g>
+	{:else if currency === 'TWD'}
+		<rect width="16" height="12" fill="#FE0000" />
+		<rect width="8" height="6" fill="#000095" />
+		<polygon points={TW_SUN} fill="#fff" />
+		<circle cx="4" cy="3" r="1.2" fill="#000095" />
+		<circle cx="4" cy="3" r="1" fill="#fff" />
 	{:else}
 		<rect width="16" height="12" fill="#d9d9d5" />
 	{/if}

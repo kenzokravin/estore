@@ -83,6 +83,12 @@ SES_SECRET_KEY=...
 MAIL_FROM="Southstar <hello@southstar.com.au>"
 CONTACT_INBOX=hello@southstar.com.au
 FX_API_URL=https://api.frankfurter.app/latest?from=AUD
+# Currencies the ECB doesn't publish (TWD) come from here (PLAN 50). Optional; this is the default.
+FX_FALLBACK_URL=https://open.er-api.com/v6/latest/AUD
+# AES-256-GCM key for agent platform signing secrets (PLAN 37): 32 bytes as 64 hex chars
+# (`openssl rand -hex 32`). Set before creating any platform; changing it makes stored secrets
+# unreadable (rotate every platform afterwards). Unset = derived from SESSION_SECRET (dev only).
+AGENT_SECRET_KEY=<openssl rand -hex 32>
 SEED=0
 GHCR_OWNER=kenzokravin
 TAG=latest
@@ -131,7 +137,8 @@ ssh ubuntu@<ip> 'cd /opt/southstar && TAG=manual docker compose pull && TAG=manu
 - **Restore**: Lightsail → Databases → Restore to point in time → update `DATABASE_URL`.
 - **Instance snapshot**: Lightsail → Snapshots → enable automatic daily.
 - **Scale**: bump instance to 4 GB; DB to small. Media/CDN scale on their own.
-- **FX rates** refresh daily via the api's background job (`FX_API_URL`).
+- **FX rates** refresh daily via the api's background job (`FX_API_URL`, with `FX_FALLBACK_URL` for TWD).
+- **Agent platforms**: create keys in Admin → Agents → Platforms (superadmin, step-up). Key + signing secret are shown once — send them over a secure channel. Media bucket/CDN: add response headers `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cross-Origin-Resource-Policy: cross-site` for images (they're embedded by the storefront origin) — PDFs already carry `Content-Disposition: attachment` from upload (S23).
 - **Health**: Lightsail → Metrics → alarm on CPU > 80% and status check failed.
 
 ## 7. Post-launch checklist
