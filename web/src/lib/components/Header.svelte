@@ -126,8 +126,8 @@
 		gap: 16px;
 	}
 	.logo {
-		height: 10px;
-		width: 66px; /* explicit: svg min-content would otherwise be 300px */
+		height: 15px;
+		width: 99px; /* explicit: svg min-content would otherwise be 300px */
 		display: block;
 		justify-self: start;
 		grid-column: 1;
@@ -144,8 +144,8 @@
 	.nav a {
 		font-family: var(--font-body);
 		font-variant-numeric: tabular-nums;
-		font-size: 11px;
-		font-weight: 500;
+		font-size: 12px;
+		font-weight: 700;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
 		position: relative;

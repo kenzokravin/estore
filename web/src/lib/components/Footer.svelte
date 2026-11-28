@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { PublicSettings } from '$lib/types';
-	import Logo from './Logo.svelte';
 	import Star from './Star.svelte';
 	import Icon from './Icon.svelte';
 	import NewsletterForm from './NewsletterForm.svelte';
@@ -89,7 +88,6 @@
 	</div>
 
 	<div class="wrap bottom">
-		<div class="mark"><Logo /></div>
 		<div class="legal">
 			<span class="star" aria-hidden="true"><Star /></span>
 			<span>© {new Date().getFullYear()} Southstar</span>
@@ -189,14 +187,6 @@
 	.bottom {
 		padding-block: 24px 32px;
 		border-top: var(--rule);
-	}
-	.mark {
-		margin-bottom: clamp(20px, 3vw, 32px);
-	}
-	.mark :global(svg) {
-		display: block;
-		width: 100%;
-		height: auto;
 	}
 	.legal {
 		display: flex;
