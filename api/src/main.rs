@@ -1,0 +1,127 @@
+// sqlx row tuples are the norm here; naming each would add noise.
+#![allow(clippy::type_complexity)]
+
+mod attribution;
+mod audit;
+mod auth;
+mod cart;
+mod catalog;
+mod config;
+mod discounts;
+mod email;
+mod error;
+mod fx;
+mod guard;
+mod jobs;
+mod money;
+mod orders;
+mod routes;
+mod seed;
+mod settings;
+mod sigv4;
+mod state;
+mod stripe;
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use serde_json::json;
+use sqlx::postgres::PgPoolOptions;
+use tracing_subscriber::EnvFilter;
+
+use crate::{
+    audit::AuditCtx,
+    config::Config,
+    email::Mailer,
+    state::{AppState, Limits},
+};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let _ = dotenvy::dotenv();
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "southstar_api=info,tower_http=info".into()))
+        .init();
+
+    let cfg = Config::from_env()?;
+    // S19 / DB rule 7: bounded pool, fast acquire failure, per-statement timeout (reports raise it with SET LOCAL).
+    let db = PgPoolOptions::new()
+        .max_connections(20)
+        .acquire_timeout(Duration::from_secs(3))
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET statement_timeout = '5s'").execute(&mut *conn).await?;
+                Ok(())
+            })
+        })
+        .connect(&cfg.database_url)
+        .await?;
+    sqlx::migrate!("./migrations").run(&db).await?;
+    seed::defaults(&db).await?;
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("create-admin") => create_admin(&db, args.get(1), args.get(2)).await,
+        Some("serve") | None => serve(cfg, db).await,
+        Some(other) => anyhow::bail!("unknown command `{other}` (use `serve` or `create-admin <email> [role]`)"),
+    }
+}
+
+async fn serve(cfg: Config, db: sqlx::PgPool) -> anyhow::Result<()> {
+    if cfg.seed {
+        seed::demo(&db).await?;
+    }
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?;
+    let state = AppState {
+        mailer: Arc::new(Mailer::new(cfg.ses.clone(), cfg.mail_from.clone(), http.clone())),
+        limits: Arc::new(Limits::default()),
+        cache: AppState::new_cache(),
+        db,
+        http,
+        cfg: Arc::new(cfg),
+    };
+    fx::spawn(state.clone());
+    jobs::spawn(state.clone());
+
+    let addr: SocketAddr = state.cfg.bind.parse()?;
+    tracing::info!(%addr, "southstar api listening");
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, routes::app(state).into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+/// `southstar-api create-admin <email> [owner|editor|fulfilment]` — password from `ADMIN_PASSWORD` or prompt.
+async fn create_admin(db: &sqlx::PgPool, email: Option<&String>, role: Option<&String>) -> anyhow::Result<()> {
+    let email = email.ok_or_else(|| anyhow::anyhow!("usage: create-admin <email> [role]"))?.trim().to_ascii_lowercase();
+    let role = role.map(String::as_str).unwrap_or("owner");
+    anyhow::ensure!(["owner", "editor", "fulfilment"].contains(&role), "role must be owner, editor or fulfilment");
+    let pw = match std::env::var("ADMIN_PASSWORD") {
+        Ok(p) if !p.is_empty() => p,
+        _ => {
+            let p = rpassword::prompt_password("Password (12+ chars): ")?;
+            let c = rpassword::prompt_password("Confirm: ")?;
+            anyhow::ensure!(p == c, "passwords don't match");
+            p
+        }
+    };
+    anyhow::ensure!(pw.len() >= 12, "password must be at least 12 characters");
+    let hash = auth::hash_password(&pw)?;
+    let mut tx = db.begin().await?;
+    let (id,): (uuid::Uuid,) = sqlx::query_as(
+        "INSERT INTO admins (email, password_hash, role) VALUES ($1,$2,$3)
+         ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role RETURNING id",
+    )
+    .bind(&email)
+    .bind(&hash)
+    .bind(role)
+    .fetch_one(&mut *tx)
+    .await?;
+    let ctx = AuditCtx { actor_type: "system", actor_id: None, actor_email: Some("cli".into()), ip: None, user_agent: Some("create-admin".into()) };
+    audit::record(&mut tx, &ctx, "admin.create", "admin", Some(id.to_string()), None, Some(json!({"email": email, "role": role}))).await?;
+    tx.commit().await?;
+    println!("admin {email} ({role}) ready");
+    Ok(())
+}

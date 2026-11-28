@@ -1,0 +1,608 @@
+//! Admin: products (nested options/variants/prices/images/specs) and collections.
+
+use axum::{
+    extract::{Path, Query, State},
+    routing::get,
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde_json::{json, Value};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use super::{ok, PageQ};
+use crate::{
+    audit,
+    auth::AdminUser,
+    catalog::{rich, Image},
+    money::{Money, BASE},
+    error::{AppError, AppResult},
+    money::SUPPORTED,
+    state::AppState,
+};
+
+const EDIT: &[&str] = &["editor"];
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/products", get(list_products).post(create_product))
+        .route("/products/{id}", get(get_product).put(update_product).delete(delete_product))
+        .route("/collections", get(list_collections).post(create_collection))
+        .route("/collections/{id}", get(get_collection).put(update_collection).delete(delete_collection))
+}
+
+// ── products ───────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct OptionIn {
+    pub name: String,
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PriceIn {
+    pub currency: String,
+    pub price: i64,
+    pub compare_at: Option<i64>,
+}
+
+/// Currency overrides: `[{currency, price, compare_at}]` or `{"NZD": 9995}`.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(untagged)]
+pub enum PricesIn {
+    List(Vec<PriceIn>),
+    Map(std::collections::BTreeMap<String, Option<i64>>),
+}
+
+impl Default for PricesIn {
+    fn default() -> Self {
+        Self::List(vec![])
+    }
+}
+
+impl PricesIn {
+    pub fn list(&self) -> Vec<PriceIn> {
+        match self {
+            Self::List(l) => l.clone(),
+            Self::Map(m) => m
+                .iter()
+                .filter_map(|(c, p)| p.map(|p| PriceIn { currency: c.to_ascii_uppercase(), price: p, compare_at: None }))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct VariantIn {
+    pub id: Option<Uuid>,
+    pub sku: String,
+    #[serde(default)]
+    pub options: Value,
+    #[serde(alias = "price_aud")]
+    pub price: i64,
+    #[serde(alias = "compare_at_aud")]
+    pub compare_at: Option<i64>,
+    #[serde(default)]
+    pub stock: i32,
+    pub weight_g: Option<i32>,
+    #[serde(default)]
+    pub prices: PricesIn,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SeoIn {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub og_image: Option<String>,
+}
+
+fn nonempty(s: Option<String>) -> Option<String> {
+    s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ProductIn {
+    #[serde(default, rename = "id")]
+    _id: Option<IgnoredAny>,
+    #[serde(default, rename = "created_at")]
+    _created_at: Option<IgnoredAny>,
+    #[serde(default, rename = "updated_at")]
+    _updated_at: Option<IgnoredAny>,
+
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    pub description_json: Option<Value>,
+    #[serde(default)]
+    pub description_html: String,
+    #[serde(default = "empty_arr")]
+    pub specs: Value,
+    #[serde(default = "draft")]
+    pub status: String,
+    #[serde(default)]
+    pub featured: bool,
+    #[serde(default)]
+    pub badges: Vec<String>,
+    pub seo_title: Option<String>,
+    pub seo_description: Option<String>,
+    pub og_image: Option<String>,
+    #[serde(default)]
+    pub sort: i32,
+    #[serde(default)]
+    pub options: Vec<OptionIn>,
+    #[serde(default)]
+    pub variants: Vec<VariantIn>,
+    #[serde(default)]
+    pub images: Vec<Image>,
+    #[serde(default)]
+    pub collection_ids: Vec<Uuid>,
+    /// Collection slugs (admin UI) — merged into `collection_ids`.
+    #[serde(default)]
+    pub collections: Vec<String>,
+    /// Nested SEO (admin UI) — overrides flat seo_* fields when present.
+    pub seo: Option<SeoIn>,
+}
+
+fn empty_arr() -> Value {
+    json!([])
+}
+fn draft() -> String {
+    "draft".into()
+}
+
+pub fn slugify(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn validate(p: &mut ProductIn) -> AppResult<()> {
+    p.slug = slugify(if p.slug.is_empty() { &p.title } else { &p.slug });
+    if p.title.trim().is_empty() || p.slug.is_empty() {
+        return Err(AppError::bad("invalid_product", "Title is required"));
+    }
+    if !["draft", "active", "archived"].contains(&p.status.as_str()) {
+        return Err(AppError::bad("invalid_status", "Status must be draft, active or archived"));
+    }
+    if !p.specs.is_array() {
+        return Err(AppError::bad("invalid_specs", "Specs must be a list of {key, value}"));
+    }
+    if p.images.iter().any(|i| i.alt.trim().is_empty()) {
+        return Err(AppError::bad("alt_required", "Every image needs alt text"));
+    }
+    for v in &p.variants {
+        if v.sku.trim().is_empty() || v.price < 0 || v.stock < 0 {
+            return Err(AppError::bad("invalid_variant", "Each variant needs a SKU, a price ≥ 0 and stock ≥ 0"));
+        }
+        if v.prices.list().iter().any(|pr| !SUPPORTED.contains(&pr.currency.as_str()) || pr.currency == "AUD" || pr.price < 0) {
+            return Err(AppError::bad("invalid_price", "Currency overrides must use a supported non-AUD currency"));
+        }
+    }
+    if let Some(seo) = p.seo.take() {
+        p.seo_title = nonempty(seo.title);
+        p.seo_description = nonempty(seo.description);
+        p.og_image = nonempty(seo.og_image);
+    }
+    p.subtitle = nonempty(p.subtitle.take());
+    Ok(())
+}
+
+#[derive(Serialize, FromRow)]
+struct ProductListRow {
+    id: Uuid,
+    slug: String,
+    title: String,
+    status: String,
+    featured: bool,
+    variants: i64,
+    stock: i64,
+    min_price: Option<i64>,
+    #[sqlx(skip)]
+    price: Option<Money>,
+    image: Option<String>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn list_products(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
+    a.require(&["editor", "fulfilment"])?;
+    let mut rows: Vec<ProductListRow> = sqlx::query_as(
+        "SELECT p.id, p.slug, p.title, p.status, p.featured,
+                (SELECT count(*) FROM variants v WHERE v.product_id = p.id) AS variants,
+                (SELECT COALESCE(sum(stock),0) FROM variants v WHERE v.product_id = p.id)::bigint AS stock,
+                (SELECT min(price) FROM variants v WHERE v.product_id = p.id) AS min_price,
+                (SELECT url FROM product_images i WHERE i.product_id = p.id ORDER BY position LIMIT 1) AS image,
+                p.updated_at
+         FROM products p
+         WHERE ($1::text IS NULL OR p.title ILIKE $1 OR p.slug ILIKE $1)
+           AND ($2::text IS NULL OR p.status = $2)
+         ORDER BY p.sort, p.updated_at DESC LIMIT $3 OFFSET $4",
+    )
+    .bind(q.like())
+    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
+    .bind(q.limit())
+    .bind(q.offset())
+    .fetch_all(&st.db)
+    .await?;
+    for r in &mut rows {
+        r.price = Some(Money::new(r.min_price.unwrap_or(0), BASE));
+    }
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM products WHERE ($1::text IS NULL OR title ILIKE $1 OR slug ILIKE $1) AND ($2::text IS NULL OR status = $2)",
+    )
+    .bind(q.like())
+    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
+    .fetch_one(&st.db)
+    .await?;
+    Ok(Json(json!({ "items": rows, "total": total })))
+}
+
+/// Full nested product (also used as audit snapshot).
+pub async fn load_product(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
+    let p: Value = sqlx::query_as::<_, (Value,)>(
+        "SELECT to_jsonb(p) - 'created_at' - 'search' FROM products p WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(AppError::NotFound)?
+    .0;
+    let options: Vec<(String, Vec<String>)> =
+        sqlx::query_as("SELECT name, vals FROM product_options WHERE product_id = $1 ORDER BY position")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let variants: Vec<(Uuid, String, Value, i64, Option<i64>, i32, Option<i32>)> = sqlx::query_as(
+        "SELECT id, sku, options, price, compare_at, stock, weight_g FROM variants WHERE product_id = $1 ORDER BY position, sku",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let vids: Vec<Uuid> = variants.iter().map(|v| v.0).collect();
+    let prices: Vec<(Uuid, String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT variant_id, currency, price, compare_at FROM variant_prices WHERE variant_id = ANY($1) ORDER BY currency",
+    )
+    .bind(&vids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let images: Vec<Image> = sqlx::query_as(
+        "SELECT url, alt, width, height, srcset FROM product_images WHERE product_id = $1 ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let colls: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT cp.collection_id, c.slug FROM collection_products cp JOIN collections c ON c.id = cp.collection_id WHERE cp.product_id = $1",
+    )
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut out = p;
+    out["options"] = json!(options.into_iter().map(|(name, values)| json!({"name": name, "values": values})).collect::<Vec<_>>());
+    out["variants"] = json!(variants
+        .iter()
+        .map(|v| json!({
+            "id": v.0, "sku": v.1, "options": v.2, "price_aud": v.3, "compare_at_aud": v.4, "stock": v.5, "weight_g": v.6,
+            "prices": prices.iter().filter(|p| p.0 == v.0).map(|p| (p.1.clone(), json!(p.2))).collect::<serde_json::Map<_, _>>()
+        }))
+        .collect::<Vec<_>>());
+    out["images"] = json!(images);
+    out["collection_ids"] = json!(colls.iter().map(|c| c.0).collect::<Vec<_>>());
+    out["collections"] = json!(colls.iter().map(|c| c.1.clone()).collect::<Vec<_>>());
+    out["seo"] = json!({
+        "title": out["seo_title"].as_str().unwrap_or_default(),
+        "description": out["seo_description"].as_str().unwrap_or_default(),
+        "og_image": out["og_image"],
+    });
+    if out["subtitle"].is_null() {
+        out["subtitle"] = json!("");
+    }
+    Ok(out)
+}
+
+async fn get_product(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    a.require(&["editor", "fulfilment"])?;
+    let mut conn = st.db.acquire().await?;
+    Ok(Json(load_product(&mut conn, id).await?))
+}
+
+async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn) -> AppResult<()> {
+    sqlx::query("DELETE FROM product_options WHERE product_id = $1").bind(id).execute(&mut *conn).await?;
+    for (i, o) in p.options.iter().enumerate() {
+        sqlx::query("INSERT INTO product_options (product_id, name, vals, position) VALUES ($1,$2,$3,$4)")
+            .bind(id)
+            .bind(o.name.trim())
+            .bind(&o.values)
+            .bind(i as i32)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("DELETE FROM product_images WHERE product_id = $1").bind(id).execute(&mut *conn).await?;
+    for (i, im) in p.images.iter().enumerate() {
+        sqlx::query("INSERT INTO product_images (product_id, url, alt, width, height, srcset, position) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            .bind(id)
+            .bind(&im.url)
+            .bind(im.alt.trim())
+            .bind(im.width)
+            .bind(im.height)
+            .bind(&im.srcset)
+            .bind(i as i32)
+            .execute(&mut *conn)
+            .await?;
+    }
+    // Variants: upsert by id so carts/orders keep references; drop ones no longer present.
+    let keep: Vec<Uuid> = p.variants.iter().filter_map(|v| v.id).collect();
+    sqlx::query("DELETE FROM variants WHERE product_id = $1 AND NOT (id = ANY($2))")
+        .bind(id)
+        .bind(&keep)
+        .execute(&mut *conn)
+        .await?;
+    for (i, v) in p.variants.iter().enumerate() {
+        let opts = if v.options.is_object() { v.options.clone() } else { json!({}) };
+        let (vid,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO variants (id, product_id, sku, options, price, compare_at, stock, weight_g, position)
+             VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9)
+             ON CONFLICT (id) DO UPDATE SET sku = EXCLUDED.sku, options = EXCLUDED.options, price = EXCLUDED.price,
+               compare_at = EXCLUDED.compare_at, stock = EXCLUDED.stock, weight_g = EXCLUDED.weight_g, position = EXCLUDED.position
+             WHERE variants.product_id = EXCLUDED.product_id
+             RETURNING id",
+        )
+        .bind(v.id)
+        .bind(id)
+        .bind(v.sku.trim())
+        .bind(opts)
+        .bind(v.price)
+        .bind(v.compare_at)
+        .bind(v.stock)
+        .bind(v.weight_g)
+        .bind(i as i32)
+        .fetch_one(&mut *conn)
+        .await?;
+        sqlx::query("DELETE FROM variant_prices WHERE variant_id = $1").bind(vid).execute(&mut *conn).await?;
+        for pr in &v.prices.list() {
+            sqlx::query("INSERT INTO variant_prices (variant_id, currency, price, compare_at) VALUES ($1,$2,$3,$4)")
+                .bind(vid)
+                .bind(&pr.currency)
+                .bind(pr.price)
+                .bind(pr.compare_at)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    sqlx::query("DELETE FROM collection_products WHERE product_id = $1").bind(id).execute(&mut *conn).await?;
+    for cid in &p.collection_ids {
+        sqlx::query(
+            "INSERT INTO collection_products (collection_id, product_id, position)
+             VALUES ($1, $2, COALESCE((SELECT max(position)+1 FROM collection_products WHERE collection_id = $1), 0))",
+        )
+        .bind(cid)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: ProductIn) -> AppResult<Value> {
+    a.require(EDIT)?;
+    validate(&mut p)?;
+    p.description_html = rich(&st.db, &p.description_html).await?;
+    if !p.collections.is_empty() {
+        let ids: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM collections WHERE slug = ANY($1)")
+            .bind(&p.collections)
+            .fetch_all(&st.db)
+            .await?;
+        for (id,) in ids {
+            if !p.collection_ids.contains(&id) {
+                p.collection_ids.push(id);
+            }
+        }
+    }
+    let mut tx = st.db.begin().await?;
+    let before = match id {
+        Some(id) => Some(load_product(&mut tx, id).await?),
+        None => None,
+    };
+    let (pid,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO products (id, slug, title, subtitle, description_json, description_html, specs, status, featured, badges,
+            seo_title, seo_description, og_image, sort)
+         VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, subtitle = EXCLUDED.subtitle,
+            description_json = EXCLUDED.description_json, description_html = EXCLUDED.description_html, specs = EXCLUDED.specs,
+            status = EXCLUDED.status, featured = EXCLUDED.featured, badges = EXCLUDED.badges, seo_title = EXCLUDED.seo_title,
+            seo_description = EXCLUDED.seo_description, og_image = EXCLUDED.og_image, sort = EXCLUDED.sort, updated_at = now()
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(&p.slug)
+    .bind(p.title.trim())
+    .bind(&p.subtitle)
+    .bind(&p.description_json)
+    .bind(&p.description_html)
+    .bind(&p.specs)
+    .bind(&p.status)
+    .bind(p.featured)
+    .bind(&p.badges)
+    .bind(&p.seo_title)
+    .bind(&p.seo_description)
+    .bind(&p.og_image)
+    .bind(p.sort)
+    .fetch_one(&mut *tx)
+    .await?;
+    write_nested(&mut tx, pid, &p).await?;
+    let after = load_product(&mut tx, pid).await?;
+    let action = if before.is_some() { "product.update" } else { "product.create" };
+    audit::record(&mut tx, &a.ctx(), action, "product", Some(pid.to_string()), before, Some(after.clone())).await?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+async fn create_product(State(st): State<AppState>, a: AdminUser, Json(p): Json<ProductIn>) -> AppResult<Json<Value>> {
+    Ok(Json(upsert_product(&st, &a, None, p).await?))
+}
+
+async fn update_product(
+    State(st): State<AppState>,
+    a: AdminUser,
+    Path(id): Path<Uuid>,
+    Json(p): Json<ProductIn>,
+) -> AppResult<Json<Value>> {
+    Ok(Json(upsert_product(&st, &a, Some(id), p).await?))
+}
+
+async fn delete_product(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    a.require(EDIT)?;
+    let mut tx = st.db.begin().await?;
+    let before = load_product(&mut tx, id).await?;
+    let (orders,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM order_items oi JOIN variants v ON v.id = oi.variant_id WHERE v.product_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if orders > 0 {
+        // Keep order history intact: archive instead of hard delete.
+        sqlx::query("UPDATE products SET status = 'archived', updated_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
+        audit::record(&mut tx, &a.ctx(), "product.archive", "product", Some(id.to_string()), Some(before), Some(json!({"status": "archived"}))).await?;
+    } else {
+        sqlx::query("DELETE FROM products WHERE id = $1").bind(id).execute(&mut *tx).await?;
+        audit::record(&mut tx, &a.ctx(), "product.delete", "product", Some(id.to_string()), Some(before), None).await?;
+    }
+    tx.commit().await?;
+    Ok(ok())
+}
+
+// ── collections ────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionIn {
+    #[serde(default, rename = "id")]
+    _id: Option<IgnoredAny>,
+    #[serde(default, rename = "created_at")]
+    _created_at: Option<IgnoredAny>,
+    #[serde(default, rename = "products")]
+    _products: Option<IgnoredAny>,
+    #[serde(default)]
+    slug: String,
+    title: String,
+    description: Option<String>,
+    hero: Option<Value>,
+    #[serde(default)]
+    sort: i32,
+    /// None = leave membership unchanged (list rows only carry a count).
+    product_ids: Option<Vec<Uuid>>,
+}
+
+async fn load_collection(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
+    let (mut c,): (Value,) = sqlx::query_as("SELECT to_jsonb(c) FROM collections c WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let pids: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT product_id FROM collection_products WHERE collection_id = $1 ORDER BY position")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    c["product_ids"] = json!(pids.into_iter().map(|p| p.0).collect::<Vec<_>>());
+    Ok(c)
+}
+
+async fn list_collections(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
+    a.require(&["editor", "fulfilment"])?;
+    let rows: Vec<(Value,)> = sqlx::query_as(
+        "SELECT to_jsonb(c) || jsonb_build_object('products', (SELECT count(*) FROM collection_products cp WHERE cp.collection_id = c.id))
+         FROM collections c ORDER BY sort, title",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
+}
+
+async fn get_collection(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    a.require(&["editor", "fulfilment"])?;
+    let mut conn = st.db.acquire().await?;
+    Ok(Json(load_collection(&mut conn, id).await?))
+}
+
+async fn upsert_collection(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: CollectionIn) -> AppResult<Value> {
+    a.require(EDIT)?;
+    let slug = slugify(if c.slug.is_empty() { &c.title } else { &c.slug });
+    if slug.is_empty() {
+        return Err(AppError::bad("invalid_collection", "Title is required"));
+    }
+    let mut tx = st.db.begin().await?;
+    let before = match id {
+        Some(id) => Some(load_collection(&mut tx, id).await?),
+        None => None,
+    };
+    let (cid,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO collections (id, slug, title, description, hero, sort) VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6)
+         ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, description = EXCLUDED.description,
+           hero = EXCLUDED.hero, sort = EXCLUDED.sort
+         RETURNING id",
+    )
+    .bind(id)
+    .bind(&slug)
+    .bind(c.title.trim())
+    .bind(&c.description)
+    .bind(&c.hero)
+    .bind(c.sort)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(pids) = &c.product_ids {
+    sqlx::query("DELETE FROM collection_products WHERE collection_id = $1").bind(cid).execute(&mut *tx).await?;
+    for (i, pid) in pids.iter().enumerate() {
+        sqlx::query("INSERT INTO collection_products (collection_id, product_id, position) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(cid)
+            .bind(pid)
+            .bind(i as i32)
+            .execute(&mut *tx)
+            .await?;
+    }
+    }
+    let after = load_collection(&mut tx, cid).await?;
+    let action = if before.is_some() { "collection.update" } else { "collection.create" };
+    audit::record(&mut tx, &a.ctx(), action, "collection", Some(cid.to_string()), before, Some(after.clone())).await?;
+    tx.commit().await?;
+    Ok(after)
+}
+
+async fn create_collection(State(st): State<AppState>, a: AdminUser, Json(c): Json<CollectionIn>) -> AppResult<Json<Value>> {
+    Ok(Json(upsert_collection(&st, &a, None, c).await?))
+}
+
+async fn update_collection(
+    State(st): State<AppState>,
+    a: AdminUser,
+    Path(id): Path<Uuid>,
+    Json(c): Json<CollectionIn>,
+) -> AppResult<Json<Value>> {
+    Ok(Json(upsert_collection(&st, &a, Some(id), c).await?))
+}
+
+async fn delete_collection(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    a.require(EDIT)?;
+    let mut tx = st.db.begin().await?;
+    let before = load_collection(&mut tx, id).await?;
+    sqlx::query("DELETE FROM collections WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    audit::record(&mut tx, &a.ctx(), "collection.delete", "collection", Some(id.to_string()), Some(before), None).await?;
+    tx.commit().await?;
+    Ok(ok())
+}

@@ -1,0 +1,96 @@
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use axum::body::Bytes;
+use sqlx::PgPool;
+
+use crate::{config::Config, email::Mailer, error::AppError};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    pub cfg: Arc<Config>,
+    pub http: reqwest::Client,
+    pub mailer: Arc<Mailer>,
+    pub limits: Arc<Limits>,
+    /// Public GET responses (catalogue, posts, settings, agent feed). 60 s TTL, cleared on admin writes.
+    pub cache: moka::future::Cache<String, Cached>,
+}
+
+#[derive(Clone)]
+pub struct Cached {
+    pub content_type: String,
+    pub body: Bytes,
+}
+
+impl AppState {
+    pub fn new_cache() -> moka::future::Cache<String, Cached> {
+        moka::future::Cache::builder().max_capacity(2_000).time_to_live(Duration::from_secs(60)).build()
+    }
+
+    /// Call after anything that changes public catalogue/content/stock.
+    pub fn invalidate(&self) {
+        self.cache.invalidate_all();
+    }
+}
+
+/// Fixed-window in-memory limiter: `max` hits per `window` per key.
+pub struct RateLimiter {
+    max: u32,
+    window: Duration,
+    hits: Mutex<HashMap<String, (Instant, u32)>>,
+}
+
+impl RateLimiter {
+    pub fn new(max: u32, window_secs: u64) -> Self {
+        Self { max, window: Duration::from_secs(window_secs), hits: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn check(&self, key: &str) -> bool {
+        let mut hits = self.hits.lock().expect("limiter poisoned");
+        let now = Instant::now();
+        if hits.len() > 50_000 {
+            hits.retain(|_, (t, _)| now.duration_since(*t) < self.window);
+        }
+        let e = hits.entry(key.to_string()).or_insert((now, 0));
+        if now.duration_since(e.0) >= self.window {
+            *e = (now, 0);
+        }
+        e.1 += 1;
+        e.1 <= self.max
+    }
+
+    pub fn ip(&self, ip: Option<IpAddr>) -> Result<(), AppError> {
+        let key = ip.map(|i| i.to_string()).unwrap_or_default();
+        if self.check(&key) { Ok(()) } else { Err(AppError::TooMany) }
+    }
+}
+
+/// Per-purpose limiters (SECURITY.md S2, S5, S13, S19).
+pub struct Limits {
+    pub global: RateLimiter,       // every /api + /agent request, per IP
+    pub login_ip: RateLimiter,     // admin + customer login, magic links
+    pub login_account: RateLimiter, // per email, slows distributed stuffing
+    pub codes: RateLimiter,        // discount code attempts
+    pub checkout: RateLimiter,     // card-testing protection
+    pub forms: RateLimiter,        // subscribe / contact / apply / register
+    pub agent: RateLimiter,        // ACP + MCP
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            global: RateLimiter::new(300, 60),
+            login_ip: RateLimiter::new(5, 60),
+            login_account: RateLimiter::new(10, 900),
+            codes: RateLimiter::new(10, 60),
+            checkout: RateLimiter::new(5, 60),
+            forms: RateLimiter::new(5, 60),
+            agent: RateLimiter::new(60, 60),
+        }
+    }
+}

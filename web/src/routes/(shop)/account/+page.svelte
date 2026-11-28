@@ -1,0 +1,235 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import Seo from '$lib/components/Seo.svelte';
+	import PageHead from '$lib/components/PageHead.svelte';
+	import { call, ApiFail } from '$lib/client';
+	import type { Money } from '$lib/types';
+
+	type Me = {
+		id: string;
+		email: string;
+		name: string | null;
+		org: { id: string; name: string; role: string } | null;
+		affiliate: { code: string; status: string } | null;
+	};
+	type Order = { number: string; placed_at: string; status: string; total: Money; items: number; tracking: string | null };
+
+	let me = $state<Me | null>(null);
+	let orders = $state<Order[]>([]);
+	let loading = $state(true);
+	let tab = $state<'login' | 'register' | 'magic'>('login');
+	let email = $state('');
+	let password = $state('');
+	let name = $state('');
+	let msg = $state<{ ok: boolean; text: string } | null>(null);
+	let busy = $state(false);
+
+	async function refresh() {
+		loading = true;
+		try {
+			me = await call<Me>('GET', '/api/account/me');
+			orders = (await call<{ items: Order[] }>('GET', '/api/account/orders')).items;
+		} catch {
+			me = null;
+		} finally {
+			loading = false;
+		}
+	}
+	onMount(refresh);
+
+	async function submit(e: SubmitEvent) {
+		e.preventDefault();
+		busy = true;
+		msg = null;
+		try {
+			if (tab === 'magic') {
+				await call('POST', '/api/account/magic-link', { email });
+				msg = { ok: true, text: 'Check your inbox for a sign-in link.' };
+			} else {
+				await call('POST', `/api/account/${tab}`, tab === 'register' ? { email, password, name } : { email, password });
+				await refresh();
+			}
+		} catch (err) {
+			msg = { ok: false, text: err instanceof ApiFail ? err.message : 'Something went wrong.' };
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function logout() {
+		await call('POST', '/api/account/logout').catch(() => {});
+		me = null;
+	}
+</script>
+
+<Seo title="Account" noindex />
+
+<PageHead kicker="Account" title={me ? `Hi${me.name ? ', ' + me.name.split(' ')[0] : ''}` : 'Sign In'} />
+
+<div class="wrap">
+	{#if loading}
+		<p class="label">Loading…</p>
+	{:else if me}
+		<div class="dash">
+			<section>
+				<h2 class="h">Orders</h2>
+				{#if orders.length}
+					<table>
+						<thead class="label"><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Total</th></tr></thead>
+						<tbody>
+							{#each orders as o (o.number)}
+								<tr>
+									<td class="mono">#{o.number}</td>
+									<td>{new Date(o.placed_at).toLocaleDateString('en-AU')}</td>
+									<td><span class="label">{o.status}</span>{#if o.tracking}<br /><span class="mono small">{o.tracking}</span>{/if}</td>
+									<td class="r mono">{o.total.formatted}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{:else}
+					<p class="muted">No orders yet. <a href="/shop">Start shopping</a>.</p>
+				{/if}
+			</section>
+			<aside>
+				<div class="card">
+					<p class="label">Signed In As</p>
+					<p>{me.email}</p>
+					<button class="btn ghost" onclick={logout}>Sign Out</button>
+				</div>
+				{#if me.org}
+					<div class="card">
+						<p class="label">Commercial Account</p>
+						<p><strong>{me.org.name}</strong> · {me.org.role}</p>
+						<a class="btn" href="/account/operator">Bulk Order</a>
+					</div>
+				{/if}
+				{#if me.affiliate}
+					<div class="card">
+						<p class="label">Affiliate · {me.affiliate.status}</p>
+						<p class="mono">{me.affiliate.code}</p>
+						<a class="btn ghost" href="/account/affiliate">Dashboard</a>
+					</div>
+				{/if}
+			</aside>
+		</div>
+	{:else}
+		<div class="auth">
+			<div class="tabs" role="tablist">
+				<button role="tab" aria-selected={tab === 'login'} class:on={tab === 'login'} onclick={() => (tab = 'login')}>Sign In</button>
+				<button role="tab" aria-selected={tab === 'register'} class:on={tab === 'register'} onclick={() => (tab = 'register')}>Create Account</button>
+				<button role="tab" aria-selected={tab === 'magic'} class:on={tab === 'magic'} onclick={() => (tab = 'magic')}>Email Link</button>
+			</div>
+			<form onsubmit={submit} class="form">
+				{#if tab === 'register'}
+					<label class="field"><span>Name</span><input bind:value={name} autocomplete="name" /></label>
+				{/if}
+				<label class="field"><span>Email</span><input type="email" required bind:value={email} autocomplete="email" /></label>
+				{#if tab !== 'magic'}
+					<label class="field">
+						<span>Password</span>
+						<input type="password" required minlength="10" bind:value={password} autocomplete={tab === 'register' ? 'new-password' : 'current-password'} />
+					</label>
+				{/if}
+				{#if msg}<p class="notice" class:ok={msg.ok} class:err={!msg.ok} role="status">{msg.text}</p>{/if}
+				<button class="btn block" disabled={busy}>
+					{busy ? 'Please Wait…' : tab === 'login' ? 'Sign In' : tab === 'register' ? 'Create Account' : 'Send Link'}
+				</button>
+			</form>
+			<p class="muted">Checking out as a guest? No account needed.</p>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.auth {
+		max-width: 460px;
+		border-top: var(--rule-ink);
+		padding-top: 24px;
+	}
+	.tabs {
+		display: flex;
+		gap: 4px;
+		margin-bottom: 24px;
+	}
+	.tabs button {
+		flex: 1;
+		height: 40px;
+		border: var(--rule);
+		background: var(--white);
+		font-family: var(--font-mono);
+		font-size: 11px;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		cursor: pointer;
+		transition:
+			background var(--dur-fast) var(--ease),
+			color var(--dur-fast) var(--ease);
+	}
+	.tabs .on {
+		background: var(--ink);
+		color: var(--white);
+		border-color: var(--ink);
+	}
+	.form {
+		display: grid;
+		gap: 16px;
+	}
+	.muted {
+		color: var(--grey-2);
+		font-size: 14px;
+		margin-top: 20px;
+	}
+	.muted a {
+		color: var(--ink);
+		text-decoration: underline;
+	}
+	.dash {
+		display: grid;
+		grid-template-columns: 1fr 320px;
+		gap: 48px;
+		border-top: var(--rule-ink);
+		padding-top: 24px;
+	}
+	.dash h2 {
+		font-size: 24px;
+		margin-bottom: 16px;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	th,
+	td {
+		text-align: left;
+		padding: 12px 8px 12px 0;
+		border-bottom: var(--rule);
+		font-weight: 400;
+	}
+	.r {
+		text-align: right;
+	}
+	.small {
+		font-size: 11px;
+	}
+	aside {
+		display: grid;
+		gap: 16px;
+		align-content: start;
+	}
+	.card {
+		background: var(--grey-1);
+		padding: 20px;
+		display: grid;
+		gap: 10px;
+		justify-items: start;
+	}
+	.card p {
+		margin: 0;
+	}
+	@media (max-width: 800px) {
+		.dash {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>

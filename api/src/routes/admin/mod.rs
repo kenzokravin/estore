@@ -1,0 +1,296 @@
+//! Admin API. Hidden: noindex/no-store on every response, unauthenticated → 404,
+//! login rate-limited, every mutation audited in-transaction.
+
+mod catalog;
+mod commerce;
+mod content;
+mod marketing;
+
+pub use marketing::deliver as deliver_campaign;
+
+use axum::{
+    extract::{Query, State},
+    http::{header, HeaderValue},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::{FromRow, QueryBuilder};
+use tower_http::set_header::SetResponseHeaderLayer;
+use uuid::Uuid;
+
+use crate::{
+    audit::{self, AuditCtx},
+    auth::{self, AdminUser, ClientInfo, ADMIN_COOKIE},
+    error::{AppError, AppResult},
+    state::AppState,
+};
+
+pub fn router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/me", get(me))
+        .route("/audit", get(audit_list))
+        .route("/audit.csv", get(audit_csv))
+        .merge(catalog::router())
+        .merge(content::router())
+        .merge(commerce::router())
+        .merge(marketing::router())
+        .layer(axum::middleware::from_fn_with_state(state, crate::guard::invalidate_on_write))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex, nofollow"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+}
+
+/// Pagination query used across admin lists.
+#[derive(Deserialize, Default)]
+pub struct PageQ {
+    pub page: Option<i64>,
+    pub per_page: Option<i64>,
+    pub q: Option<String>,
+    pub status: Option<String>,
+}
+
+impl PageQ {
+    pub fn limit(&self) -> i64 {
+        self.per_page.unwrap_or(50).clamp(1, 100)
+    }
+    pub fn offset(&self) -> i64 {
+        (self.page.unwrap_or(1).max(1) - 1) * self.limit()
+    }
+    pub fn like(&self) -> Option<String> {
+        self.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('%', "")))
+    }
+}
+
+pub fn ok() -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+// ── auth ───────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginBody {
+    email: String,
+    password: String,
+    totp: Option<String>,
+}
+
+async fn login(
+    State(st): State<AppState>,
+    client: ClientInfo,
+    jar: CookieJar,
+    Json(b): Json<LoginBody>,
+) -> AppResult<(CookieJar, Json<Value>)> {
+    st.limits.login_ip.ip(client.ip)?;
+    let email = b.email.trim().to_ascii_lowercase();
+    if !st.limits.login_account.check(&format!("a:{email}")) {
+        return Err(AppError::TooMany);
+    }
+    let row: Option<(Uuid, String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, password_hash, role, totp_secret FROM admins WHERE email = $1")
+            .bind(&email)
+            .fetch_optional(&st.db)
+            .await?;
+    if row.is_none() {
+        auth::dummy_verify(&b.password);
+    }
+    let verified = row.as_ref().filter(|r| auth::verify_password(&b.password, &r.1));
+    let totp_ok = verified.is_some_and(|r| match &r.3 {
+        None => true,
+        Some(secret) => b.totp.as_deref().is_some_and(|code| check_totp(secret, code)),
+    });
+    let mut tx = st.db.begin().await?;
+    if !totp_ok {
+        audit::record(&mut tx, &AuditCtx::anon_admin(&email, &client), "admin.login_failed", "admin",
+            row.as_ref().map(|r| r.0.to_string()), None,
+            Some(json!({"reason": if verified.is_some() { "totp" } else { "password" }}))).await?;
+        tx.commit().await?;
+        let needs_totp = verified.is_some_and(|r| r.3.is_some()) && b.totp.is_none();
+        return Err(if needs_totp {
+            AppError::unprocessable("totp_required", "Enter your authenticator code")
+        } else {
+            AppError::unprocessable("invalid_credentials", "Email or password is incorrect")
+        });
+    }
+    let (id, _, role, _) = row.expect("verified");
+    // Rotate: drop the session this browser had, if any.
+    if let Some(old) = jar.get(ADMIN_COOKIE) {
+        sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1").bind(auth::hash_token(old.value())).execute(&mut *tx).await?;
+    }
+    let token = auth::random_token();
+    sqlx::query("INSERT INTO admin_sessions (token_hash, admin_id, expires_at) VALUES ($1,$2, now() + interval '12 hours')")
+        .bind(auth::hash_token(&token))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(&mut tx, &AuditCtx::admin(id, &email, &client), "admin.login", "admin", Some(id.to_string()), None, None).await?;
+    tx.commit().await?;
+    let mut c = auth::cookie(&st, ADMIN_COOKIE, token, 1);
+    c.set_same_site(axum_extra::extract::cookie::SameSite::Strict);
+    Ok((jar.add(c), Json(json!({ "id": id, "email": email, "role": role }))))
+}
+
+fn check_totp(secret_b32: &str, code: &str) -> bool {
+    let Some(secret) = totp_rs::Secret::Encoded(secret_b32.to_string()).to_bytes().ok() else { return false };
+    totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30, secret)
+        .ok()
+        .and_then(|t| t.check_current(code.trim()).ok())
+        .unwrap_or(false)
+}
+
+async fn logout(State(st): State<AppState>, a: AdminUser, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
+    let mut tx = st.db.begin().await?;
+    if let Some(c) = jar.get(ADMIN_COOKIE) {
+        sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1").bind(auth::hash_token(c.value())).execute(&mut *tx).await?;
+    }
+    audit::record(&mut tx, &a.ctx(), "admin.logout", "admin", Some(a.id.to_string()), None, None).await?;
+    tx.commit().await?;
+    Ok((jar.remove(auth::removal(ADMIN_COOKIE)), ok()))
+}
+
+async fn me(a: AdminUser) -> Json<Value> {
+    Json(json!({ "id": a.id, "email": a.email, "role": a.role }))
+}
+
+// ── audit ──────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct AuditQ {
+    actor: Option<String>,
+    entity_type: Option<String>,
+    entity_id: Option<String>,
+    action: Option<String>,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    page: Option<i64>,
+    per_page: Option<i64>,
+    /// Keyset cursor from a previous page's `next_cursor` (preferred over `page` for deep pages).
+    cursor: Option<String>,
+}
+
+/// `"<rfc3339>|<uuid>"` ↔ (at, id) for keyset pagination over (at DESC, id DESC).
+pub fn parse_cursor(c: Option<&str>) -> Option<(DateTime<Utc>, Uuid)> {
+    let (t, id) = c?.split_once('|')?;
+    Some((DateTime::parse_from_rfc3339(t).ok()?.with_timezone(&Utc), id.parse().ok()?))
+}
+
+pub fn make_cursor(at: DateTime<Utc>, id: Uuid) -> String {
+    format!("{}|{id}", at.to_rfc3339())
+}
+
+#[derive(Serialize, FromRow)]
+struct AuditRow {
+    id: Uuid,
+    at: DateTime<Utc>,
+    actor_type: String,
+    actor_id: Option<Uuid>,
+    actor_email: Option<String>,
+    action: String,
+    entity_type: String,
+    entity_id: Option<String>,
+    before: Option<Value>,
+    after: Option<Value>,
+    ip: Option<String>,
+    user_agent: Option<String>,
+}
+
+fn audit_query<'a>(q: &'a AuditQ, select: &str) -> QueryBuilder<'a, sqlx::Postgres> {
+    let mut qb = QueryBuilder::new(format!("SELECT {select} FROM audit_log WHERE true"));
+    if let Some(a) = q.actor.as_deref().filter(|s| !s.is_empty()) {
+        match a.parse::<Uuid>() {
+            Ok(id) => qb.push(" AND actor_id = ").push_bind(id),
+            Err(_) => qb.push(" AND (actor_email ILIKE ").push_bind(format!("%{a}%")).push(" OR actor_type = ").push_bind(a).push(")"),
+        };
+    }
+    if let Some(v) = q.entity_type.as_deref().filter(|s| !s.is_empty()) {
+        qb.push(" AND entity_type = ").push_bind(v);
+    }
+    if let Some(v) = q.entity_id.as_deref().filter(|s| !s.is_empty()) {
+        qb.push(" AND entity_id = ").push_bind(v);
+    }
+    if let Some(v) = q.action.as_deref().filter(|s| !s.is_empty()) {
+        qb.push(" AND action LIKE ").push_bind(format!("{}%", v.replace('%', "")));
+    }
+    if let Some(v) = q.from {
+        qb.push(" AND at >= ").push_bind(v);
+    }
+    if let Some(v) = q.to {
+        qb.push(" AND at < ").push_bind(v);
+    }
+    qb
+}
+
+const AUDIT_COLS: &str = "id, at, actor_type, actor_id, actor_email, action, entity_type, entity_id, before, after, host(ip) AS ip, user_agent";
+
+async fn audit_list(State(st): State<AppState>, a: AdminUser, Query(q): Query<AuditQ>) -> AppResult<Json<Value>> {
+    a.require(&[])?; // owner only
+    let per = q.per_page.unwrap_or(50).clamp(1, 100);
+    let page = q.page.unwrap_or(1).max(1);
+    let (total,): (i64,) = audit_query(&q, "count(*)").build_query_as().fetch_one(&st.db).await?;
+    let mut qb = audit_query(&q, AUDIT_COLS);
+    match parse_cursor(q.cursor.as_deref()) {
+        Some((at, id)) => {
+            qb.push(" AND (at, id) < (").push_bind(at).push(", ").push_bind(id).push(")");
+            qb.push(" ORDER BY at DESC, id DESC LIMIT ").push_bind(per);
+        }
+        None => {
+            qb.push(" ORDER BY at DESC, id DESC LIMIT ").push_bind(per).push(" OFFSET ").push_bind((page - 1) * per);
+        }
+    }
+    let items: Vec<AuditRow> = qb.build_query_as().fetch_all(&st.db).await?;
+    let next = (items.len() as i64 == per).then(|| items.last().map(|r| make_cursor(r.at, r.id))).flatten();
+    Ok(Json(json!({ "items": items, "total": total, "next_cursor": next })))
+}
+
+pub fn csv_cell(s: &str) -> String {
+    // Quote + neutralise spreadsheet formula injection.
+    let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.to_string() };
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+pub fn csv_response(filename: &str, body: String) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{filename}\"")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn audit_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<AuditQ>) -> AppResult<Response> {
+    a.require(&[])?;
+    let mut tx = st.db.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
+    let mut qb = audit_query(&q, AUDIT_COLS);
+    qb.push(" ORDER BY at DESC LIMIT 50000");
+    let rows: Vec<AuditRow> = qb.build_query_as().fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    let mut out = String::from("at,actor_type,actor_email,action,entity_type,entity_id,ip,before,after\n");
+    for r in rows {
+        let cells = [
+            r.at.to_rfc3339(),
+            r.actor_type,
+            r.actor_email.unwrap_or_default(),
+            r.action,
+            r.entity_type,
+            r.entity_id.unwrap_or_default(),
+            r.ip.unwrap_or_default(),
+            r.before.map(|v| v.to_string()).unwrap_or_default(),
+            r.after.map(|v| v.to_string()).unwrap_or_default(),
+        ];
+        out.push_str(&cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    Ok(csv_response("audit.csv", out))
+}

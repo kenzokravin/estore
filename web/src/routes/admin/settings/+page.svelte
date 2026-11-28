@@ -1,0 +1,129 @@
+<script lang="ts">
+	import { adm } from '$lib/admin/api';
+	import { load } from '$lib/admin/mock';
+
+	let { data } = $props();
+
+	type Settings = {
+		socials: { instagram: string; youtube: string; facebook: string; tiktok: string };
+		abn: string;
+		shipping: { standard_aud: number; express_aud: number; free_threshold_aud: number; operator_aud: number };
+		welcome_discount_percent: number;
+		affiliate_default_discount: number;
+		affiliate_default_commission: number;
+		refund_auto_approve_max_aud: number;
+		refund_repeat_threshold: number;
+		stripe_fee_pct: number;
+		stripe_fee_fixed_aud: number;
+		est_shipping_cost_aud: number;
+		target_margin_pct: number;
+		low_stock_email: string;
+	};
+	let s = $state<Settings | null>(null);
+	let err = $state<string | null>(null);
+	let saved = $state(false);
+
+	$effect(() => {
+		load<Settings>('/settings', data.demo)
+			.then((r) => (s = r))
+			.catch((e) => (err = e.message));
+	});
+
+	const dollars = (c: number | null | undefined) => ((c ?? 0) / 100).toFixed(2);
+	const cents = (v: string) => Math.round(Number(v) * 100);
+
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		err = null;
+		saved = false;
+		try {
+			await adm.put('/settings', s);
+			saved = true;
+		} catch (x) {
+			err = (x as Error).message;
+		}
+	}
+</script>
+
+<div class="a-page">
+	<header class="a-head"><div><p class="label">Store</p><h1>Settings</h1></div></header>
+	{#if err}<p class="notice err">{err}</p>{/if}
+	{#if saved}<p class="notice ok">Saved</p>{/if}
+	{#if s}
+		<form class="a-stack" onsubmit={save}>
+			<div class="two">
+				<section class="a-card">
+					<h2>Social Links</h2>
+					<label class="field"><span>Instagram</span><input type="text" bind:value={s.socials.instagram} placeholder="https://instagram.com/…" /></label>
+					<label class="field"><span>YouTube</span><input type="text" bind:value={s.socials.youtube} placeholder="https://youtube.com/@…" /></label>
+					<label class="field"><span>Facebook</span><input type="text" bind:value={s.socials.facebook} placeholder="https://facebook.com/…" /></label>
+					<label class="field"><span>TikTok</span><input type="text" bind:value={s.socials.tiktok} placeholder="https://tiktok.com/@…" /></label>
+				</section>
+				<section class="a-card">
+					<h2>Shipping (AUD)</h2>
+					<div class="a-row">
+						<label class="field"><span>Standard</span><input inputmode="decimal" value={dollars(s.shipping.standard_aud)} onchange={(e) => (s!.shipping.standard_aud = cents(e.currentTarget.value))} /></label>
+						<label class="field"><span>Express</span><input inputmode="decimal" value={dollars(s.shipping.express_aud)} onchange={(e) => (s!.shipping.express_aud = cents(e.currentTarget.value))} /></label>
+					</div>
+					<div class="a-row">
+						<label class="field"><span>Free Over</span><input inputmode="decimal" value={dollars(s.shipping.free_threshold_aud)} onchange={(e) => (s!.shipping.free_threshold_aud = cents(e.currentTarget.value))} /></label>
+						<label class="field"><span>Operator Rate</span><input inputmode="decimal" value={dollars(s.shipping.operator_aud)} onchange={(e) => (s!.shipping.operator_aud = cents(e.currentTarget.value))} /></label>
+					</div>
+				</section>
+				<section class="a-card">
+					<h2>Business</h2>
+					<label class="field"><span>ABN</span><input bind:value={s.abn} /></label>
+				</section>
+				<section class="a-card">
+					<h2>Programs</h2>
+					<label class="field"><span>Welcome Code %</span><input type="number" min="0" max="100" bind:value={s.welcome_discount_percent} /></label>
+					<div class="a-row">
+						<label class="field"><span>Affiliate Buyer Discount %</span><input type="number" min="0" max="100" bind:value={s.affiliate_default_discount} /></label>
+						<label class="field"><span>Affiliate Commission %</span><input type="number" min="0" max="100" bind:value={s.affiliate_default_commission} /></label>
+					</div>
+				</section>
+				<section class="a-card">
+					<h2>Refunds</h2>
+					<label class="field"><span>Fulfilment Can Approve Up To (AUD)</span><input inputmode="decimal" value={dollars(s.refund_auto_approve_max_aud)} onchange={(e) => (s!.refund_auto_approve_max_aud = cents(e.currentTarget.value))} /></label>
+					<label class="field"><span>Flag Customer After N Refunds (12 mo)</span><input type="number" min="1" bind:value={s.refund_repeat_threshold} /></label>
+					<p class="hint">Above the limit, or for flagged customers, an owner must approve.</p>
+				</section>
+				<section class="a-card">
+					<h2>Margin Assumptions</h2>
+					<div class="a-row">
+						<label class="field"><span>Stripe Fee %</span><input type="number" step="0.01" min="0" bind:value={s.stripe_fee_pct} /></label>
+						<label class="field"><span>Stripe Fixed (AUD)</span><input inputmode="decimal" value={dollars(s.stripe_fee_fixed_aud)} onchange={(e) => (s!.stripe_fee_fixed_aud = cents(e.currentTarget.value))} /></label>
+					</div>
+					<div class="a-row">
+						<label class="field"><span>Est. Shipping / Order (AUD)</span><input inputmode="decimal" value={dollars(s.est_shipping_cost_aud)} onchange={(e) => (s!.est_shipping_cost_aud = cents(e.currentTarget.value))} /></label>
+						<label class="field"><span>Target Margin %</span><input type="number" min="0" max="90" bind:value={s.target_margin_pct} /></label>
+					</div>
+					<p class="hint">Used by the sale loss check: below 0 = LOSS, below target = THIN.</p>
+				</section>
+				<section class="a-card">
+					<h2>Inventory Alerts</h2>
+					<label class="field"><span>Daily Low-Stock Email To</span><input type="email" bind:value={s.low_stock_email} /></label>
+				</section>
+			</div>
+			<div><button class="btn">Save Settings</button></div>
+		</form>
+	{/if}
+</div>
+
+<style>
+	.hint {
+		font-size: 12px;
+		color: var(--grey-2);
+		margin: 0;
+	}
+	.two {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 20px;
+	}
+	@media (max-width: 900px) {
+		.two {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>

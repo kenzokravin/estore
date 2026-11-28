@@ -1,0 +1,55 @@
+# Security & DB Efficiency
+
+Threat model for a self-hosted store taking payments. Stripe holds card data (we never see PANs → PCI SAQ A). What we protect: admin access, customer PII, money flows (prices, discounts, refunds, commissions), availability.
+
+## Attack vectors → mitigations
+
+| # | Vector | Mitigation |
+|---|---|---|
+| S1 | **Price / cart tampering** (client sends price, qty −1, currency trick) | Server recomputes every price from DB at cart + checkout + webhook. Client sends only `variant_id` + `qty` (1–99 int). Stripe line items built server-side. Webhook verifies `amount_total` == stored order total, else flag + hold |
+| S2 | **Discount abuse** (code stacking, brute-forcing codes, per-customer limit bypass via new emails, race on usage limit) | One-code rule server-side. Code lookup rate-limited (10/min/IP+cart). Usage limit enforced with `UPDATE discount_codes SET used = used + 1 WHERE id=$1 AND (max_uses IS NULL OR used < max_uses) RETURNING` at webhook (atomic). Per-customer limit keyed on normalised email (lowercase, strip `+tag`, Gmail dots) |
+| S3 | **Affiliate fraud** (self-referral, cookie stuffing) | No commission if buyer email/customer == affiliate's. Commission held 30 days, reversed on refund. Flag affiliates with >X% refunds or same-IP orders |
+| S4 | **Webhook forgery / replay** | Stripe signature HMAC-SHA256 verify with constant-time compare, 5-min timestamp tolerance, `webhook_events.event_id UNIQUE` idempotency. SES/SNS signature verify |
+| S5 | **Auth attacks** (credential stuffing, brute force, session theft, enumeration) | argon2id (m=19MiB,t=2,p=1). Login rate limit per IP + per account, exponential backoff, lockout notice email. Identical error + timing for unknown user. TOTP for admin (mandatory for owner/finance). Session tokens: 256-bit random, store **SHA-256 hash** in DB, httpOnly+Secure+SameSite=Lax, rotate on login/privilege change, admin idle timeout 30 min / absolute 12 h. Magic links single-use, 15 min, hashed |
+| S6 | **CSRF** | SameSite=Lax cookies + check `Origin`/`Sec-Fetch-Site` on all non-GET in api middleware. SvelteKit `csrf.checkOrigin` on |
+| S7 | **XSS** (rich text, product descriptions, reviews later, admin-injected) | Tiptap HTML sanitised server-side with `ammonia` allowlist on save. Svelte `{@html}` only for sanitised fields. Strict CSP via SvelteKit `kit.csp` (nonce, `script-src 'self' js.stripe.com`, `frame-src js.stripe.com`, `img-src self MEDIA_BASE_URL data:`) |
+| S8 | **SQL injection** | sqlx bound params only. No string-built SQL; sort/filter columns via enum → static SQL fragment |
+| S9 | **IDOR / broken access** (view other orders, operator sees other org prices, editor reaches finance) | Every query scoped: `WHERE customer_id = $session` / `org_id = $session_org`. Role guard extractor per admin router (`RequireRole<Finance>`). Order lookups by unguessable UUID or number+email. Tests for cross-tenant access |
+| S10 | **Mass assignment** | Explicit DTO structs per endpoint (`#[serde(deny_unknown_fields)]` on admin inputs). Never deserialize into DB models |
+| S11 | **File upload** (malware, SVG XSS, huge files, path traversal) | Max 10 MB, allowlist JPEG/PNG/WebP/AVIF by magic bytes (not extension), re-encode via `image` crate (strips EXIF/GPS + payloads), **no SVG uploads**, random UUID keys, served from bucket domain (separate origin) |
+| S12 | **SSRF** (FX URL, image URLs, webhooks) | Outbound only to fixed hosts from config. No user-supplied fetch URLs |
+| S13 | **Bots / scraping / carding** (card testing via checkout) | Stripe Radar on. Rate limit checkout create (5/min/IP). Cloudflare-free: Caddy + tower `governor` rate limiting. Honeypot field + timing check on forms (subscribe/contact/apply). Agent route: rate limit per IP + optional API key for ACP |
+| S14 | **Agent route abuse** (prompt-injection payloads in product data reaching agents, ACP order spam) | Agent responses are pure data (no instructions). ACP checkout requires Stripe Shared Payment Token; same server-side pricing as S1. Rate limit. Orders tagged `agentic` for review |
+| S15 | **Admin discovery** | Hidden route (decision 16). Unauthed `/api/admin/*` → 404. Optional IP allowlist via Caddy env `ADMIN_ALLOW_IPS` |
+| S16 | **Refund / financial insider abuse** | Refund approval workflow (decision in FINANCE). Audit log append-only (DB trigger rejects UPDATE/DELETE; app DB role has no TRUNCATE). Owner-only role changes |
+| S17 | **Email abuse** (newsletter subscribe bombing, header injection) | Double opt-in, rate limit, strip CR/LF in all header values, signed unsubscribe tokens |
+| S18 | **Secrets / infra** | Env-only secrets, `.env` 600. SSH key-only, port 22 limited to your IP. DB not public. Containers run non-root, read-only rootfs where possible. `cargo audit` + `npm audit` in CI. Dependabot |
+| S19 | **DoS / resource exhaustion** | Body size limit (1 MB JSON, 10 MB upload), request timeout 15 s, pagination max 100, DB pool max 20 with acquire timeout, statement_timeout 5 s for public queries |
+| S20 | **Privacy (AU Privacy Act / APPs)** | Minimal PII, IPs in visits truncated (/24, /48) after 30 days, customer data export + delete on request, privacy page |
+
+Headers (Caddy + SvelteKit): HSTS preload, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` (camera/mic/geo off), `frame-ancestors 'none'`, CSP above.
+
+## DB efficiency
+
+Rules:
+1. **No N+1.** Lists load children in one query (`WHERE product_id = ANY($1)`) or `json_agg` lateral joins. Product list = 1–2 queries regardless of page size.
+2. **Indexes** for every FK and every filter/sort used:
+   - `products(status, published_at DESC)`, `products(slug) UNIQUE`, partial `WHERE featured`
+   - `variants(product_id)`, `variants(sku) UNIQUE`, `variant_prices(variant_id, currency) UNIQUE`
+   - `collection_products(collection_id, position)`
+   - `posts(status, published_at DESC)`, `posts(slug) UNIQUE`
+   - `orders(customer_id, created_at DESC)`, `orders(org_id, created_at DESC)`, `orders(created_at)`, `orders(stripe_session_id) UNIQUE`
+   - `order_items(order_id)`, `order_items(variant_id)`
+   - `stock_movements(variant_id, at DESC)`, `ledger_entries(account, at)`, `ledger_entries(source_type, source_id)`
+   - `visits(session_id)`, `visits(created_at)`, `audit_log(at DESC)`, `audit_log(entity_type, entity_id, at DESC)`
+   - `discount_codes(lower(code)) UNIQUE`, `subscribers(lower(email)) UNIQUE`, `customers(lower(email)) UNIQUE`
+   - sessions: `(token_hash) UNIQUE`, `(expires_at)` for cleanup
+   - search: `products` generated `tsvector` column + GIN index (title, subtitle, specs); `pg_trgm` GIN on title for typo tolerance
+3. **Keyset pagination** for large/append-only tables (audit, movements, ledger, orders admin): `WHERE (at, id) < ($cursor) ORDER BY at DESC, id DESC LIMIT n`. Offset OK only for small catalogue lists.
+4. **Money aggregates** via SQL `SUM ... GROUP BY` with date range filters, never in Rust loops. Reports over ledger use the `(account, at)` index. Add **daily rollup table** `finance_daily(date, account, amount)` refreshed by job if P&L queries exceed ~200 ms.
+5. **Analytics**: `visits` is the biggest table — monthly partitioning (`PARTITION BY RANGE (created_at)`) once > 5M rows; channel dashboard reads `attribution_daily` rollup.
+6. **Caching**: public catalogue/posts/settings responses cached in-process (`moka`, 60 s TTL, invalidated on admin write) + `Cache-Control: public, s-maxage=60, stale-while-revalidate=300` for SSR pages without session. FX rates cached in memory. Active-sale lookup cached (invalidated on go-live/end).
+7. **Pool**: sqlx `PgPool` max 20 (micro DB = ~100 conns limit), `acquire_timeout 3s`, `statement_timeout` 5 s public / 30 s reports.
+8. **Transactions** short; stock decrement + order insert + ledger + audit in one tx with `SELECT ... FOR UPDATE` on affected variants ordered by id (no deadlocks).
+9. **Observability**: `pg_stat_statements` enabled; log queries > 200 ms (`log_min_duration_statement`). `EXPLAIN ANALYZE` any new report query before merge.
+10. Cleanup job nightly: expired sessions, magic links, abandoned carts > 30 d, IP truncation.

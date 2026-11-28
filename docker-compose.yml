@@ -1,0 +1,46 @@
+services:
+  db:
+    image: postgres:16-alpine
+    profiles: [local]
+    environment:
+      POSTGRES_USER: southstar
+      POSTGRES_PASSWORD: southstar
+      POSTGRES_DB: southstar
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  api:
+    image: ghcr.io/${GHCR_OWNER:-kenzokravin}/southstar-api:${TAG:-latest}
+    build: ./api
+    env_file: .env
+    restart: unless-stopped
+    expose: ["8080"]
+
+  web:
+    image: ghcr.io/${GHCR_OWNER:-kenzokravin}/southstar-web:${TAG:-latest}
+    build: ./web
+    env_file: .env
+    environment:
+      API_URL: http://api:8080
+      PORT: "3000"
+      ORIGIN: ${PUBLIC_SITE_URL:-http://localhost}
+    restart: unless-stopped
+    depends_on: [api]
+    expose: ["3000"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, api]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,121 @@
+//! Cross-cutting middleware: CSRF origin check (S6), global per-IP rate limit (S13/S19),
+//! public response cache, cache invalidation after admin writes.
+
+use axum::{
+    body::{to_bytes, Body},
+    extract::{Request, State},
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+
+use crate::{
+    auth::{client_info, ADMIN_COOKIE, CUSTOMER_COOKIE},
+    error::AppError,
+    state::{AppState, Cached},
+};
+
+fn origin_of(url: &str) -> &str {
+    // scheme://host[:port]
+    let after = url.find("://").map(|i| i + 3).unwrap_or(0);
+    match url[after..].find('/') {
+        Some(j) => &url[..after + j],
+        None => url,
+    }
+}
+
+/// Reject cross-site state-changing requests. Server-to-server callers (Stripe webhook,
+/// one-click unsubscribe from mail providers, agents) are exempt: they don't carry our cookies.
+pub async fn origin_check(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let path = req.uri().path();
+    let exempt = path.starts_with("/api/stripe/") || path.starts_with("/agent") || path == "/api/unsubscribe";
+    if !safe && !exempt {
+        let h = req.headers();
+        if h.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("cross-site") {
+            return AppError::Forbidden.into_response();
+        }
+        if let Some(origin) = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+            if origin != origin_of(&st.cfg.site_url) {
+                return AppError::Forbidden.into_response();
+            }
+        }
+    }
+    next.run(req).await
+}
+
+pub async fn global_limit(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let (parts, body) = req.into_parts();
+    let ip = client_info(&parts).ip;
+    if let Err(e) = st.limits.global.ip(ip) {
+        return e.into_response();
+    }
+    next.run(Request::from_parts(parts, body)).await
+}
+
+fn has_session(req: &Request) -> bool {
+    req.headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|c| c.contains(&format!("{CUSTOMER_COOKIE}=")) || c.contains(&format!("{ADMIN_COOKIE}=")))
+}
+
+/// Cache anonymous GETs for 60 s (prices differ for signed-in operators, so sessions bypass).
+pub async fn cache_public(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    if req.method() != Method::GET || has_session(&req) {
+        return next.run(req).await;
+    }
+    let key = req.uri().to_string();
+    if let Some(hit) = st.cache.get(&key).await {
+        return (
+            [(header::CONTENT_TYPE, hit.content_type), (header::HeaderName::from_static("x-cache"), "hit".into())],
+            hit.body,
+        )
+            .into_response();
+    }
+    let res = next.run(req).await;
+    if res.status() != StatusCode::OK || res.headers().contains_key(header::SET_COOKIE) {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = to_bytes(body, 4 * 1024 * 1024).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let content_type = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+    st.cache.insert(key, Cached { content_type, body: bytes.clone() }).await;
+    parts.headers.insert("x-cache", HeaderValue::from_static("miss"));
+    Response::from_parts(parts, Body::from(bytes))
+}
+
+/// Request timeout (S19): 15 s, except image uploads (decode + resize) at 60 s.
+pub async fn timeout(req: Request, next: Next) -> Response {
+    let secs = if req.uri().path() == "/api/admin/uploads" { 60 } else { 15 };
+    match tokio::time::timeout(std::time::Duration::from_secs(secs), next.run(req)).await {
+        Ok(res) => res,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
+/// After a successful admin mutation, drop cached public responses.
+pub async fn invalidate_on_write(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let write = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let res = next.run(req).await;
+    if write && res.status().is_success() {
+        st.invalidate();
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn origin() {
+        assert_eq!(super::origin_of("https://southstar.com.au/x/y"), "https://southstar.com.au");
+        assert_eq!(super::origin_of("http://localhost:5173"), "http://localhost:5173");
+    }
+}

@@ -1,0 +1,43 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import Header from '$lib/components/Header.svelte';
+	import Footer from '$lib/components/Footer.svelte';
+	import NewsletterPopup from '$lib/components/NewsletterPopup.svelte';
+	import CartDrawer from '$lib/components/CartDrawer.svelte';
+	import { cart } from '$lib/cart.svelte';
+	import { trackVisit } from '$lib/attribution';
+
+	let { data, children } = $props();
+	const overlay = $derived(page.url.pathname === '/');
+
+	onMount(() => {
+		trackVisit(page.url);
+		cart.load();
+	});
+</script>
+
+<a class="skip" href="#main">Skip To Content</a>
+<Header currency={data.currency} {overlay} sale={data.sale} />
+<main id="main">{@render children()}</main>
+<Footer settings={data.settings} currency={data.currency} />
+<CartDrawer />
+<NewsletterPopup />
+
+<style>
+	.skip {
+		position: absolute;
+		left: 8px;
+		top: -48px;
+		z-index: 100;
+		background: var(--ink);
+		color: var(--white);
+		padding: 10px 14px;
+		font-family: var(--font-mono);
+		font-size: 12px;
+		transition: top var(--dur-fast) var(--ease);
+	}
+	.skip:focus {
+		top: 8px;
+	}
+</style>
