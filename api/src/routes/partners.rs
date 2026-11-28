@@ -408,7 +408,7 @@ async fn affiliate_apply(
     }
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO affiliates (customer_id, name, email, code, socials) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+        "INSERT INTO affiliates (customer_id, name, email, code, socials, apply_ip) VALUES ($1,$2,$3,$4,$5,$6::inet) RETURNING id",
     )
     .bind(c.as_ref().map(|c| c.id))
     .bind(b.name.trim())
@@ -417,6 +417,7 @@ async fn affiliate_apply(
     .bind(b.socials.clone().unwrap_or_else(|| json!({
         "platform": b.platform, "handle": b.handle, "audience": b.audience, "message": b.message
     })))
+    .bind(client.ip.map(|i| i.to_string()))
     .fetch_one(&mut *tx)
     .await?;
     if let Some(c) = &c {

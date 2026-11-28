@@ -12,17 +12,36 @@
 	let err = $state<string | null>(null);
 	let busy = $state(false);
 
-	onMount(async () => {
+	// Re-enrolment (TOTP already on): the api needs a fresh code from the current device before it
+	// issues a new secret, so a hijacked session alone can't move 2FA to another phone.
+	const reenrol = $derived(!!data.me?.totp_enabled);
+	let current = $state('');
+	let starting = $state(false);
+
+	async function start(body: { current_code?: string }) {
+		starting = true;
+		err = null;
 		try {
-			const r = await adm.post<{ secret: string; otpauth_url: string }>('/totp/setup', {});
+			const r = await adm.post<{ secret: string; otpauth_url: string }>('/totp/setup', body);
 			secret = r.secret;
 			// Generated locally as a data: URL — the secret never leaves the browser and CSP img-src allows data:.
 			const QR = await import('qrcode');
 			qr = await QR.toDataURL(r.otpauth_url, { margin: 1, width: 220, color: { dark: '#0A0A0A', light: '#FFFFFF' } });
 		} catch (e) {
 			err = data.demo ? 'Demo mode — the api is needed to generate a secret.' : (e as Error).message;
+		} finally {
+			starting = false;
 		}
+	}
+
+	onMount(() => {
+		if (!data.me?.totp_enabled) start({});
 	});
+
+	function confirmCurrent(e: SubmitEvent) {
+		e.preventDefault();
+		start({ current_code: current.replace(/\s/g, '') });
+	}
 
 	async function verify(e: SubmitEvent) {
 		e.preventDefault();
@@ -43,9 +62,22 @@
 
 <div class="a-page">
 	<header class="a-head">
-		<div><p class="label"><a href="/admin/security">Security</a> / Authenticator</p><h1>Set Up 2FA</h1></div>
+		<div><p class="label"><a href="/admin/security">Security</a> / Authenticator</p><h1>{reenrol ? 'Re-Enrol 2FA' : 'Set Up 2FA'}</h1></div>
 	</header>
 	{#if data.me?.totp_required}<p class="notice err" role="alert">Your role requires two-factor authentication. Finish setup to continue.</p>{/if}
+	{#if reenrol && !secret}
+		<form class="a-card current" onsubmit={confirmCurrent}>
+			<h2>Confirm Current Authenticator</h2>
+			<p>2FA is already on. Enter the 6-digit code from your current authenticator to set up a new device. The old device keeps working until the new one is confirmed.</p>
+			<label class="field">
+				<span>Current 6-Digit Code</span>
+				<input class="code mono" inputmode="numeric" autocomplete="one-time-code" pattern={'[0-9 ]{6,7}'} maxlength="7" required bind:value={current} />
+			</label>
+			{#if err}<p class="notice err" role="alert">{err}</p>{/if}
+			<button class="btn" disabled={starting}>{starting ? 'Checking…' : 'Continue'}</button>
+			<p class="hint">Each code can be used once — if you just signed in with this code, wait for the next one.</p>
+		</form>
+	{:else}
 	<div class="steps">
 		<section class="a-card">
 			<h2>1 · Scan</h2>
@@ -65,10 +97,11 @@
 				<input class="code mono" inputmode="numeric" autocomplete="one-time-code" pattern={'[0-9 ]{6,7}'} maxlength="7" required bind:value={code} />
 			</label>
 			{#if err}<p class="notice err" role="alert">{err}</p>{/if}
-			<button class="btn" disabled={busy || !secret}>{busy ? 'Checking…' : 'Turn On 2FA'}</button>
-			<p class="hint">Turning this on signs out your other sessions.</p>
+			<button class="btn" disabled={busy || !secret}>{busy ? 'Checking…' : reenrol ? 'Switch Authenticator' : 'Turn On 2FA'}</button>
+			<p class="hint">{reenrol ? 'Confirming replaces your old authenticator and signs out your other sessions.' : 'Turning this on signs out your other sessions.'}</p>
 		</form>
 	</div>
+	{/if}
 </div>
 
 <style>
@@ -101,6 +134,9 @@
 		font-size: 24px !important;
 		letter-spacing: 0.3em;
 		text-align: center;
+	}
+	.current {
+		max-width: 440px;
 	}
 	.hint {
 		font-size: 12px;

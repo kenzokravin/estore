@@ -36,7 +36,12 @@ ammonia = "4"
 imagesize = "0.13"
 time = "0.3"
 moka = { version = "0.12", features = ["future"] }
+ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 
 # Dependencies optimised even in dev (image decode/resize is unusably slow at opt-level 0).
 [profile.dev.package."*"]

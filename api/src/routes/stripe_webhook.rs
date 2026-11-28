@@ -227,16 +227,54 @@ async fn charge_refunded(st: &AppState, ch: &Value) -> AppResult<()> {
     Ok(())
 }
 
+/// Disputed amount in AUD cents. The ledger is AUD-only, so never book `d.amount` in another currency:
+/// 1. Stripe's dispute balance transactions are in the settlement currency (AUD for this account) —
+///    the withdrawal is the negative sum (fees are separate).
+/// 2. An AUD dispute's own amount.
+/// 3. The order's AUD/charge ratio (what we actually booked at sale time) for a same-currency charge.
+/// 4. Daily FX table as a last resort.
+pub fn dispute_aud(d: &Value, order: Option<(i64, i64, &str)>, fx: &crate::money::Fx) -> i64 {
+    let amount = d["amount"].as_i64().unwrap_or(0);
+    let currency = d["currency"].as_str().unwrap_or("aud").to_ascii_uppercase();
+    let bts: Vec<&Value> = d["balance_transactions"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let aud: Vec<i64> = bts
+        .iter()
+        .filter(|t| t["currency"].as_str().is_some_and(|c| c.eq_ignore_ascii_case("aud")))
+        .filter_map(|t| t["amount"].as_i64())
+        .collect();
+    if !aud.is_empty() && aud.len() == bts.len() {
+        let net: i64 = aud.iter().sum();
+        if net < 0 {
+            return -net;
+        }
+    }
+    if currency == crate::money::BASE {
+        return amount;
+    }
+    if let Some((total, total_aud, ocur)) = order {
+        if total > 0 && ocur.eq_ignore_ascii_case(&currency) {
+            return (amount as i128 * total_aud as i128 / total as i128) as i64;
+        }
+    }
+    fx.to_aud(amount, &currency)
+}
+
 async fn dispute(st: &AppState, kind: &str, d: &Value) -> AppResult<()> {
     let order = order_for(st, d["charge"].as_str(), d["payment_intent"].as_str()).await?;
     let status = d["status"].as_str().unwrap_or("unknown");
+    let totals: Option<(i64, i64, String)> = match order {
+        Some((oid, _)) => sqlx::query_as("SELECT total, total_aud, currency FROM orders WHERE id = $1").bind(oid).fetch_optional(&st.db).await?,
+        None => None,
+    };
+    let fx = crate::money::Fx::load(&st.db).await?;
+    let amount_aud = dispute_aud(d, totals.as_ref().map(|t| (t.0, t.1, t.2.as_str())), &fx);
     let mut tx = st.db.begin().await?;
-    let prev: Option<(String,)> = sqlx::query_as("SELECT status FROM disputes WHERE id = $1").bind(d["id"].as_str()).fetch_optional(&mut *tx).await?;
+    let prev: Option<(String,)> = sqlx::query_as("SELECT status FROM disputes WHERE id = $1 FOR UPDATE").bind(d["id"].as_str()).fetch_optional(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO disputes (id, charge_id, order_id, amount, currency, reason, status, evidence_due_by, created)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9, now()))
+        "INSERT INTO disputes (id, charge_id, order_id, amount, currency, reason, status, evidence_due_by, created, amount_aud)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9, now()), $10)
          ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, reason = EXCLUDED.reason,
-           evidence_due_by = EXCLUDED.evidence_due_by, updated_at = now()",
+           evidence_due_by = EXCLUDED.evidence_due_by, amount_aud = EXCLUDED.amount_aud, updated_at = now()",
     )
     .bind(d["id"].as_str())
     .bind(d["charge"].as_str())
@@ -247,17 +285,17 @@ async fn dispute(st: &AppState, kind: &str, d: &Value) -> AppResult<()> {
     .bind(status)
     .bind(ts(&d["evidence_details"]["due_by"]))
     .bind(ts(&d["created"]))
+    .bind(amount_aud)
     .execute(&mut *tx)
     .await?;
     if let Some((oid, number)) = order {
-        orders::event(&mut tx, oid, kind.trim_start_matches("charge."), json!({"status": status, "amount": d["amount"], "reason": d["reason"]}), &AuditCtx::system()).await?;
+        orders::event(&mut tx, oid, kind.trim_start_matches("charge."), json!({"status": status, "amount": d["amount"], "currency": d["currency"], "amount_aud": amount_aud, "reason": d["reason"]}), &AuditCtx::system()).await?;
         if kind == "charge.dispute.created" {
             sqlx::query("UPDATE orders SET flag = concat_ws(',', NULLIF(flag, ''), 'disputed') WHERE id = $1").bind(oid).execute(&mut *tx).await?;
         }
-        // Lost dispute: funds are gone for good → book like a refund (fees arrive via balance txn).
+        // Lost dispute: funds are gone for good → book like a refund, in AUD (fees arrive via balance txn).
         if status == "lost" && prev.map(|p| p.0) != Some("lost".into()) {
-            let amount = d["amount"].as_i64().unwrap_or(0);
-            ledger::post(&mut tx, "dispute", d["id"].as_str().unwrap_or_default(), None, &format!("Dispute lost #{number}"), &ledger::refund_lines(amount)).await?;
+            ledger::post(&mut tx, "dispute", d["id"].as_str().unwrap_or_default(), None, &format!("Dispute lost #{number}"), &ledger::refund_lines(amount_aud)).await?;
         }
     }
     tx.commit().await?;
@@ -368,4 +406,24 @@ async fn invoice_paid(st: &AppState, inv: &Value) -> AppResult<()> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dispute_aud;
+    use serde_json::json;
+
+    #[test]
+    fn disputes_book_in_aud() {
+        let fx = crate::money::Fx::default();
+        // USD dispute settled in AUD: use the balance transaction, not the USD amount.
+        let d = json!({"amount": 5000, "currency": "usd", "balance_transactions": [{"amount": -7612, "currency": "aud", "fee": 2500}]});
+        assert_eq!(dispute_aud(&d, Some((5000, 7700, "USD")), &fx), 7612);
+        // No balance txn yet: the order's own AUD ratio.
+        let d = json!({"amount": 2500, "currency": "usd", "balance_transactions": []});
+        assert_eq!(dispute_aud(&d, Some((5000, 7700, "USD")), &fx), 3850);
+        // AUD is AUD.
+        let d = json!({"amount": 1234, "currency": "aud"});
+        assert_eq!(dispute_aud(&d, None, &fx), 1234);
+    }
 }

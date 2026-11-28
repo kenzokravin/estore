@@ -6,6 +6,7 @@ pub mod checkout;
 pub mod contact;
 pub mod partners;
 pub mod public;
+pub mod ses;
 pub mod stripe_webhook;
 pub mod subscribe;
 pub mod visit;
@@ -27,6 +28,7 @@ pub fn app(state: AppState) -> Router {
         .merge(account::router())
         .merge(partners::router())
         .merge(stripe_webhook::router())
+        .merge(ses::router())
         .nest("/admin", admin::router(state.clone()))
         .nest_service("/uploads", ServeDir::new(&state.cfg.upload_dir));
 

@@ -18,6 +18,9 @@ pub struct Config {
     pub secure_cookies: bool,
     /// Owner/finance must enrol TOTP before using the admin (S5). `TOTP_ENFORCE=0` disables (dev only).
     pub totp_enforce: bool,
+    /// SES feedback SNS topic ARN(s) accepted by `/api/ses/events` (comma separated). Empty = any
+    /// topic whose signature verifies.
+    pub sns_topic_arns: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +81,9 @@ impl Config {
             seed: opt("SEED").as_deref() == Some("1"),
             upload_dir: opt("UPLOAD_DIR").unwrap_or_else(|| "./uploads".into()),
             totp_enforce: opt("TOTP_ENFORCE").as_deref() != Some("0"),
+            sns_topic_arns: opt("SES_SNS_TOPIC_ARN")
+                .map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default(),
         })
     }
 }

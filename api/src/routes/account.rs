@@ -123,6 +123,7 @@ async fn login(
 ) -> AppResult<(CookieJar, Json<Value>)> {
     st.limits.login_ip.ip(client.ip)?;
     if !st.limits.login_account.check(&format!("c:{}", auth::normalize_email(&b.email))) {
+        auth::lockout_notice(&st, "customer", &b.email);
         return Err(AppError::TooMany);
     }
     let row: Option<(Uuid, Option<String>)> =

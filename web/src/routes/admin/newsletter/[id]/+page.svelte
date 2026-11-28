@@ -312,7 +312,8 @@
 		display: grid;
 		place-items: center;
 		color: var(--grey-2);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 	}
 	.ph.sm {
@@ -329,7 +330,8 @@
 		background: var(--ink);
 		color: var(--white);
 		padding: 12px 22px;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;

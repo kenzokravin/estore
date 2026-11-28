@@ -80,7 +80,8 @@
 	}
 	pre {
 		margin: 0 0 10px;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 12px;
 		white-space: pre-wrap;
 		max-height: 320px;

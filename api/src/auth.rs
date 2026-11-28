@@ -233,6 +233,52 @@ pub async fn login_event(db: &sqlx::PgPool, subject_type: &str, subject_id: Opti
     }
 }
 
+/// S5: the per-account login limiter just locked `email` out. Email the account holder once per hour
+/// (in the background, so the 429 is identical and equally fast whether or not the account exists).
+pub fn lockout_notice(st: &AppState, subject_type: &'static str, email: &str) {
+    let email = email.trim().to_ascii_lowercase();
+    if !st.limits.lockout_notice.check(&format!("{subject_type}:{email}")) {
+        return;
+    }
+    let st = st.clone();
+    tokio::spawn(async move {
+        let sql = if subject_type == "admin" {
+            "SELECT email FROM admins WHERE email = $1"
+        } else {
+            "SELECT email FROM customers WHERE email = $1 AND password_hash IS NOT NULL"
+        };
+        let to: Option<(String,)> = match sqlx::query_as(sql).bind(&email).fetch_optional(&st.db).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "lockout notice lookup failed");
+                return;
+            }
+        };
+        let Some((to,)) = to else { return };
+        let reset = if subject_type == "admin" { String::new() } else {
+            format!("<p>If this wasn't you, you can also sign in with an email link: <a href=\"{}/account/login\" style=\"color:#0a0a0a\">{}/account/login</a></p>", st.cfg.site_url, st.cfg.site_url)
+        };
+        let inner = format!(
+            "<h1 style=\"font-family:'Inter Tight',Arial;text-transform:uppercase;font-size:22px\">Sign-In Paused</h1>
+             <p>We saw several failed sign-in attempts on your Southstar account, so we've paused password sign-in for about 15 minutes.</p>
+             <p>If that was you, wait a few minutes and try again. If it wasn't, someone may be guessing your password — choose a strong, unique one.</p>{reset}"
+        );
+        let r = st
+            .mailer
+            .send(crate::email::Email {
+                to: &to,
+                subject: "Failed sign-in attempts on your Southstar account",
+                html: &crate::email::layout("Sign-in paused", &inner, ""),
+                text: "Several failed sign-in attempts were made on your Southstar account; password sign-in is paused for about 15 minutes.",
+                unsubscribe: None,
+            })
+            .await;
+        if let Err(e) = r {
+            tracing::warn!(error = %e, "lockout notice email failed");
+        }
+    });
+}
+
 /// Optional customer (guest allowed).
 pub struct MaybeCustomer(pub Option<Customer>);
 

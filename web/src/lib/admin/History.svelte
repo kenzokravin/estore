@@ -64,7 +64,8 @@
 		gap: 2px;
 	}
 	.act {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 12px;
 	}
 	.who {

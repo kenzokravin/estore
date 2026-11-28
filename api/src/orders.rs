@@ -57,6 +57,9 @@ pub struct NewOrder {
     /// Review flags raised before insert (e.g. amount mismatch).
     #[serde(default)]
     pub flags: Vec<String>,
+    /// Buyer IP at checkout (S3 same-network affiliate checks; truncated after 30 days, S20).
+    #[serde(default)]
+    pub ip: Option<String>,
 }
 
 /// Insert order + side effects. Returns (id, number).
@@ -96,8 +99,8 @@ pub async fn create(
     let (id, number): (Uuid, i64) = sqlx::query_as(
         "INSERT INTO orders (customer_id, org_id, email, status, currency, subtotal, discount, shipping, tax, total, total_aud,
             discount_code, discount_id, affiliate_id, shipping_address, shipping_method, stripe_session, stripe_payment_intent,
-            channel, source, first_visit_id, last_visit_id, guest)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+            channel, source, first_visit_id, last_visit_id, guest, ip)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::inet)
          RETURNING id, number",
     )
     .bind(customer_id)
@@ -123,6 +126,7 @@ pub async fn create(
     .bind(o.first_visit_id)
     .bind(o.last_visit_id)
     .bind(o.customer_id.is_none())
+    .bind(&o.ip)
     .fetch_one(&mut **tx)
     .await?;
 
@@ -163,17 +167,10 @@ pub async fn create(
         .await?;
     }
 
-    // Ledger (FINANCE.md #20): revenue/GST/discount, COGS out of inventory.
-    let fx = money::Fx::load_conn(tx).await?;
-    let gross_aud = fx.to_aud(o.subtotal + o.shipping, &o.currency);
-    let discount_aud = (gross_aud - o.total_aud).max(0);
-    let cash = if o.status == "invoiced" { ledger::ACCOUNTS_RECEIVABLE } else { ledger::STRIPE_BALANCE };
+    // Ledger (FINANCE.md #20): revenue/GST/discount, COGS out of inventory. `pending_invoice` orders
+    // are booked by `book_sale` once Stripe has accepted the invoice.
     if o.status == "paid" || o.status == "invoiced" {
-        let src = id.to_string();
-        let mut lines = ledger::order_lines(o.total_aud + discount_aud, discount_aud, cash);
-        lines.push((ledger::COGS, cogs));
-        lines.push((ledger::INVENTORY, -cogs));
-        ledger::post(tx, "order", &src, None, &format!("Order #{number}"), &lines).await?;
+        book_sale(tx, id, number, &o.status, &o.currency, o.subtotal + o.shipping, o.total_aud, cogs).await?;
     }
     event(tx, id, "created", json!({"status": o.status, "total": o.total, "currency": o.currency, "channel": o.channel}), ctx).await?;
 
@@ -287,6 +284,30 @@ pub async fn create(
     )
     .await?;
     Ok((id, number))
+}
+
+/// Sale ledger lines for an order: cash (Stripe balance, or receivables for invoices) vs revenue/GST/
+/// discount, and COGS out of inventory.
+#[allow(clippy::too_many_arguments)]
+pub async fn book_sale(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    number: i64,
+    status: &str,
+    currency: &str,
+    gross: i64,
+    total_aud: i64,
+    cogs: i64,
+) -> AppResult<()> {
+    let fx = money::Fx::load_conn(conn).await?;
+    let gross_aud = fx.to_aud(gross, currency);
+    let discount_aud = (gross_aud - total_aud).max(0);
+    let cash = if status == "invoiced" { ledger::ACCOUNTS_RECEIVABLE } else { ledger::STRIPE_BALANCE };
+    let mut lines = ledger::order_lines(total_aud + discount_aud, discount_aud, cash);
+    lines.push((ledger::COGS, cogs));
+    lines.push((ledger::INVENTORY, -cogs));
+    ledger::post(conn, "order", &id.to_string(), None, &format!("Order #{number}"), &lines).await?;
+    Ok(())
 }
 
 /// Order timeline entry (FINANCE.md order_events). Call on every status change.

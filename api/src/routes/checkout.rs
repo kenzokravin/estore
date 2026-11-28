@@ -11,10 +11,11 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    audit::AuditCtx,
+    audit::{self, AuditCtx},
     auth::{ClientInfo, MaybeCustomer, FIRST_VISIT_COOKIE, REF_COOKIE, VISIT_COOKIE},
     cart::{self, PricedCart},
     error::{AppError, AppResult},
+    ledger,
     money,
     orders::{self, NewItem, NewOrder},
     routes::cart::ensure_cart,
@@ -131,6 +132,7 @@ async fn create(
     snap.first_visit_id = first_visit;
     snap.last_visit_id = last_visit;
     snap.affiliate_id = affiliate;
+    snap.ip = client.ip.map(|i| i.to_string());
 
     if b.pay_by_invoice {
         let cust = c.as_ref().ok_or(AppError::Unauthorized)?;
@@ -226,7 +228,14 @@ async fn create(
     Ok((jar, Json(json!({ "client_secret": session["client_secret"] }))))
 }
 
-/// Operators with Net terms: create order now (status invoiced) and a Stripe invoice.
+/// Operators with Net terms. Crash/failure safe ordering:
+/// 1. the order row is committed first as `pending_invoice` (stock reserved, no revenue booked);
+/// 2. Stripe calls carry idempotency keys derived from the order id (`inv-<order>-…`), so a retry can't
+///    create a second invoice, and the invoice carries `metadata[order_id]`;
+/// 3. success → `invoiced` + receivable booked in one tx; a Stripe error → `failed` (stock released).
+///
+/// Anything left `pending_invoice` (process died mid-way) shows up in finance reconciliation as
+/// `invoice_stuck`.
 async fn invoice_checkout(
     st: &AppState,
     cust: &crate::auth::Customer,
@@ -244,40 +253,120 @@ async fn invoice_checkout(
     if snap.currency != money::BASE {
         return Err(AppError::unprocessable("invoice_currency", "Invoices are issued in AUD"));
     }
+    if st.cfg.stripe_secret.is_none() {
+        return Err(AppError::unprocessable("payments_unavailable", "Payments aren't configured yet"));
+    }
+    let ship = flat.unwrap_or(settings::shipping(&st.db).await?.operator_flat);
+    snap.status = "pending_invoice".into();
+    snap.email = cust.email.clone();
+    snap.shipping = ship;
+    snap.total = snap.subtotal + ship;
+    snap.total_aud = snap.total;
+    snap.net_aud = snap.subtotal;
+    snap.stripe_session = None;
+    snap.shipping_method = Some("Operator Freight".into());
+    let ctx = cust.ctx();
+    let mut tx = st.db.begin().await?;
+    let (oid, number) = orders::create(&mut tx, &snap, &ctx).await?;
+    tx.commit().await?;
+    st.invalidate(); // stock reserved
+
+    let sent = send_invoice(st, oid, number, org, &cust.email, &name, stripe_customer, terms, ship, priced, po.as_deref()).await;
+    let (inv_id, url) = match sent {
+        Ok(v) => v,
+        Err(e) => {
+            if let Err(fe) = fail_invoice_order(st, oid, number, &e.to_string(), &ctx).await {
+                tracing::error!(error = %fe, order = number, "could not mark failed invoice order");
+            }
+            return Err(e);
+        }
+    };
+    let mut tx = st.db.begin().await?;
+    let moved = sqlx::query("UPDATE orders SET status = 'invoiced', stripe_session = $2 WHERE id = $1 AND status = 'pending_invoice'")
+        .bind(oid)
+        .bind(&inv_id)
+        .execute(&mut *tx)
+        .await?;
+    if moved.rows_affected() == 0 {
+        return Err(AppError::Conflict("order_changed", "This order changed while the invoice was being issued".into()));
+    }
+    let (cogs,): (i64,) =
+        sqlx::query_as("SELECT COALESCE(sum(qty::bigint * COALESCE(unit_cost_aud, 0)), 0)::bigint FROM order_items WHERE order_id = $1")
+            .bind(oid)
+            .fetch_one(&mut *tx)
+            .await?;
+    orders::book_sale(&mut tx, oid, number, "invoiced", money::BASE, snap.subtotal + ship, snap.total_aud, cogs).await?;
+    orders::event(&mut tx, oid, "invoiced", json!({"invoice": inv_id}), &ctx).await?;
+    audit::record(&mut tx, &ctx, "order.invoiced", "order", Some(oid.to_string()), Some(json!({"status": "pending_invoice"})),
+        Some(json!({"status": "invoiced", "invoice": inv_id}))).await?;
+    sqlx::query("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = $1)")
+        .bind(cust.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    snap.status = "invoiced".into();
+    orders::send_confirmation(st, &snap, number).await;
+    Ok(json!({ "order_number": number, "invoice_url": url }))
+}
+
+/// Stripe side of an invoice order. Every call is keyed on the order id: re-running after a timeout
+/// returns the same objects instead of creating duplicates.
+#[allow(clippy::too_many_arguments)]
+async fn send_invoice(
+    st: &AppState,
+    oid: Uuid,
+    number: i64,
+    org: Uuid,
+    email: &str,
+    name: &str,
+    stripe_customer: Option<String>,
+    terms: i32,
+    ship: i64,
+    priced: &PricedCart,
+    po: Option<&str>,
+) -> AppResult<(String, Value)> {
     let customer_id = match stripe_customer {
         Some(id) => id,
         None => {
             let mut f: Form = vec![];
-            kv(&mut f, "name", &name);
-            kv(&mut f, "email", &cust.email);
+            kv(&mut f, "name", name);
+            kv(&mut f, "email", email);
             kv(&mut f, "metadata[org_id]", org);
-            let c = stripe::post(st, "/customers", &f, None).await?;
+            let c = stripe::post(st, "/customers", &f, Some(&format!("org-customer-{org}"))).await?;
             let id = c["id"].as_str().unwrap_or_default().to_string();
             sqlx::query("UPDATE orgs SET stripe_customer = $2 WHERE id = $1").bind(org).bind(&id).execute(&st.db).await?;
             id
         }
     };
-    let ship = flat.unwrap_or(settings::shipping(&st.db).await?.operator_flat);
+    let key = |part: &str| format!("inv-{oid}-{part}");
     let mut f: Form = vec![];
     kv(&mut f, "customer", &customer_id);
     kv(&mut f, "collection_method", "send_invoice");
     kv(&mut f, "days_until_due", terms);
     kv(&mut f, "currency", "aud");
     kv(&mut f, "metadata[org_id]", org);
-    if let Some(po) = &po {
+    kv(&mut f, "metadata[order_id]", oid);
+    kv(&mut f, "metadata[order_number]", number);
+    if let Some(po) = po {
         kv(&mut f, "custom_fields[0][name]", "PO Number");
         kv(&mut f, "custom_fields[0][value]", po);
     }
-    let inv = stripe::post(st, "/invoices", &f, None).await?;
-    let inv_id = inv["id"].as_str().unwrap_or_default().to_string();
-    for l in &priced.lines {
+    let inv = stripe::post(st, "/invoices", &f, Some(&key("create"))).await?;
+    let inv_id = inv["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("stripe: no invoice id"))?.to_string();
+    // Remember the invoice on the order straight away so a straggler can be matched to it.
+    sqlx::query("UPDATE orders SET stripe_session = $2 WHERE id = $1 AND stripe_session IS NULL")
+        .bind(oid)
+        .bind(&inv_id)
+        .execute(&st.db)
+        .await?;
+    for (i, l) in priced.lines.iter().enumerate() {
         let mut f: Form = vec![];
         kv(&mut f, "customer", &customer_id);
         kv(&mut f, "invoice", &inv_id);
         kv(&mut f, "currency", "aud");
         kv(&mut f, "amount", l.unit * l.qty as i64);
         kv(&mut f, "description", format!("{} × {} ({})", l.qty, l.title, l.variant.sku));
-        stripe::post(st, "/invoiceitems", &f, None).await?;
+        stripe::post(st, "/invoiceitems", &f, Some(&key(&format!("item-{i}")))).await?;
     }
     if ship > 0 {
         let mut f: Form = vec![];
@@ -286,28 +375,52 @@ async fn invoice_checkout(
         kv(&mut f, "currency", "aud");
         kv(&mut f, "amount", ship);
         kv(&mut f, "description", "Freight");
-        stripe::post(st, "/invoiceitems", &f, None).await?;
+        stripe::post(st, "/invoiceitems", &f, Some(&key("freight"))).await?;
     }
-    let fin = stripe::post(st, &format!("/invoices/{inv_id}/finalize"), &vec![], None).await?;
-    stripe::post(st, &format!("/invoices/{inv_id}/send"), &vec![], None).await?;
+    let fin = stripe::post(st, &format!("/invoices/{inv_id}/finalize"), &vec![], Some(&key("finalize"))).await?;
+    stripe::post(st, &format!("/invoices/{inv_id}/send"), &vec![], Some(&key("send"))).await?;
+    Ok((inv_id, fin["hosted_invoice_url"].clone()))
+}
 
-    snap.status = "invoiced".into();
-    snap.email = cust.email.clone();
-    snap.shipping = ship;
-    snap.total = snap.subtotal + ship;
-    snap.total_aud = snap.total;
-    snap.net_aud = snap.subtotal;
-    snap.stripe_session = Some(inv_id.clone());
-    snap.shipping_method = Some("Operator Freight".into());
+/// Stripe refused / errored: release the reserved stock and reverse any commission booked at create.
+async fn fail_invoice_order(st: &AppState, oid: Uuid, number: i64, reason: &str, ctx: &AuditCtx) -> AppResult<()> {
     let mut tx = st.db.begin().await?;
-    let (_, number) = orders::create(&mut tx, &snap, &cust.ctx()).await?;
-    sqlx::query("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = $1)")
-        .bind(cust.id)
+    let moved = sqlx::query("UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending_invoice'")
+        .bind(oid)
         .execute(&mut *tx)
         .await?;
+    if moved.rows_affected() == 0 {
+        return Ok(());
+    }
+    let items: Vec<(Uuid, i32, i64)> = sqlx::query_as(
+        "SELECT variant_id, qty, COALESCE(unit_cost_aud, 0) FROM order_items WHERE order_id = $1 AND variant_id IS NOT NULL ORDER BY variant_id",
+    )
+    .bind(oid)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (vid, qty, cost) in &items {
+        crate::stock::apply(&mut tx, crate::stock::Move {
+            variant_id: *vid, qty: *qty, reason: "cancel", ref_type: Some("order"), ref_id: Some(number.to_string()),
+            unit_cost_aud: Some(*cost), note: Some("invoice failed"), actor: "system",
+        }).await?;
+    }
+    let lines: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT account, (sum(credit) - sum(debit))::bigint FROM ledger_entries
+         WHERE source_type IN ('order','commission') AND source_id = $1 GROUP BY account",
+    )
+    .bind(oid.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    let refs: Vec<(&str, i64)> = lines.iter().map(|(a, v)| (a.as_str(), *v)).collect();
+    ledger::post(&mut tx, "order_cancel", &oid.to_string(), None, &format!("Invoice failed #{number}"), &refs).await?;
+    sqlx::query("UPDATE affiliate_commissions SET status = 'reversed' WHERE order_id = $1").bind(oid).execute(&mut *tx).await?;
+    let reason: String = reason.chars().take(300).collect();
+    orders::event(&mut tx, oid, "invoice_failed", json!({"error": reason}), ctx).await?;
+    audit::record(&mut tx, &AuditCtx::system(), "order.invoice_failed", "order", Some(oid.to_string()),
+        Some(json!({"status": "pending_invoice"})), Some(json!({"status": "failed", "error": reason}))).await?;
     tx.commit().await?;
-    orders::send_confirmation(st, &snap, number).await;
-    Ok(json!({ "order_number": number, "invoice_url": fin["hosted_invoice_url"] }))
+    st.invalidate();
+    Ok(())
 }
 
 #[derive(Deserialize)]

@@ -24,6 +24,8 @@ mod sigv4;
 mod state;
 mod stock;
 mod stripe;
+#[cfg(test)]
+mod tenant_tests;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 

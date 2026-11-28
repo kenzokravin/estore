@@ -1,0 +1,9 @@
+{
+ "Type": "Notification",
+ "MessageId": "7a1c2f6e-0000-4000-8000-000000000001",
+ "TopicArn": "arn:aws:sns:ap-southeast-2:123456789012:ses-feedback",
+ "Subject": "Amazon SES Email Event Notification",
+ "Message": "{\"notificationType\": \"Bounce\", \"bounce\": {\"bounceType\": \"Permanent\", \"bouncedRecipients\": [{\"emailAddress\": \"bounce@example.com\"}]}}",
+ "Timestamp": "2026-11-28T00:00:00.000Z",
+ "SigningCertURL": "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-test.pem"
+}

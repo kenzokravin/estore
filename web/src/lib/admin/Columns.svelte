@@ -116,7 +116,8 @@
 		left: 0;
 		right: 0;
 		text-align: center;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 10px;
 		color: var(--grey-2);
 	}

@@ -104,12 +104,17 @@ async fn confirm(State(st): State<AppState>, Query(q): Query<TokenQ>) -> AppResu
     .await?;
     let Some((email, token)) = row else { return Ok(Redirect::to("/community/invalid")) };
     let code = settings::get(&st.db, "welcome_code").await?.and_then(|v| v.as_str().map(str::to_string));
-    let already: Option<(Option<String>,)> = sqlx::query_as("SELECT welcome_code FROM subscribers WHERE token = $1")
-        .bind(&token)
-        .fetch_optional(&st.db)
-        .await?;
-    if let (Some(code), Some((None,))) = (code, already) {
-        sqlx::query("UPDATE subscribers SET welcome_code = $2 WHERE token = $1").bind(&token).bind(&code).execute(&st.db).await?;
+    // Claim the welcome atomically: two concurrent confirm clicks both pass the confirm UPDATE above,
+    // but only one can flip welcome_code from NULL, so the welcome email goes out once.
+    let claimed: Option<(String,)> = match &code {
+        Some(code) => sqlx::query_as("UPDATE subscribers SET welcome_code = $2 WHERE token = $1 AND welcome_code IS NULL RETURNING email")
+            .bind(&token)
+            .bind(code)
+            .fetch_optional(&st.db)
+            .await?,
+        None => None,
+    };
+    if let (Some(code), Some(_)) = (code, claimed) {
         let unsub = format!("{}/api/unsubscribe?token={token}", st.cfg.site_url);
         let inner = format!(
             "<h1 style=\"font-family:'Inter Tight',Arial;text-transform:uppercase;font-size:24px\">Welcome Aboard</h1>

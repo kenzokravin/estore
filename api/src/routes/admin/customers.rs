@@ -63,7 +63,7 @@ struct ListQ {
 
 type ListRow = (Uuid, String, Option<String>, i64, i64, Option<DateTime<Utc>>, Option<String>, Option<String>, bool, i64);
 
-async fn rows(st: &AppState, q: &ListQ, limit: i64, offset: i64) -> AppResult<Vec<ListRow>> {
+async fn rows(conn: &mut sqlx::PgConnection, q: &ListQ, limit: i64, offset: i64) -> AppResult<Vec<ListRow>> {
     let like = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('%', "")));
     Ok(sqlx::query_as(&format!(
         "WITH {RFM_CTE}
@@ -82,7 +82,7 @@ async fn rows(st: &AppState, q: &ListQ, limit: i64, offset: i64) -> AppResult<Ve
     .bind(q.newsletter)
     .bind(limit)
     .bind(offset)
-    .fetch_all(&st.db)
+    .fetch_all(conn)
     .await?)
 }
 
@@ -90,7 +90,7 @@ async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) 
     a.require(READ)?;
     let per = 50;
     let page = q.page.unwrap_or(1).max(1);
-    let items = rows(&st, &q, per, (page - 1) * per).await?;
+    let items = rows(&mut *st.db.acquire().await?, &q, per, (page - 1) * per).await?;
     let segs: Vec<(String, i64)> = sqlx::query_as(&format!("WITH {RFM_CTE} SELECT segment, count(*) FROM rfm GROUP BY 1"))
         .fetch_all(&st.db)
         .await?;
@@ -106,7 +106,11 @@ async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) 
 
 async fn csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) -> AppResult<Response> {
     a.require(READ)?;
-    let items = rows(&st, &q, 100_000, 0).await?;
+    // Reports run under the 30 s statement timeout (DB rule 7), not the 5 s public one.
+    let mut tx = st.db.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
+    let items = rows(&mut tx, &q, 100_000, 0).await?;
+    tx.commit().await?;
     let mut out = String::from("email,name,orders,ltv_aud,last_order_at,first_channel,segment,newsletter\n");
     for r in items {
         let cells = [

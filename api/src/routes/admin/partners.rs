@@ -26,6 +26,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/affiliates", get(list_affiliates))
+        .route("/affiliates/flags", get(affiliate_flags))
         .route("/affiliates/payouts.csv", get(payouts_csv))
         .route("/affiliates/payouts/mark-paid", post(mark_paid))
         .route("/affiliates/{id}", get(get_affiliate).put(update_affiliate))
@@ -59,6 +60,69 @@ const AFF_SQL: &str = "
                sum(c.amount) FILTER (WHERE c.status = 'payable') AS payable,
                sum(c.amount) FILTER (WHERE c.status = 'paid') AS paid
         FROM affiliate_commissions c JOIN orders o ON o.id = c.order_id GROUP BY 1) s ON s.affiliate_id = f.id";
+
+/// Webmail domains: sharing one with an affiliate says nothing.
+const FREE_MAIL: &[&str] = &[
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "yahoo.com.au",
+    "icloud.com", "me.com", "mac.com", "bigpond.com", "bigpond.net.au", "optusnet.com.au", "proton.me", "protonmail.com",
+    "aol.com", "fastmail.com", "tpg.com.au", "iinet.net.au",
+];
+
+/// S3 fraud report (owner): affiliates with a refund rate > 30 % (≥ 5 orders), referred orders from the
+/// affiliate's own network (/24 IPv4, /48 IPv6 — affiliate IPs = application IP + their customer
+/// sign-ins) or own (non-webmail) email domain, and blocked self-referral attempts.
+async fn affiliate_flags(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
+    a.require(&[])?;
+    let mut tx = st.db.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
+    let rows: Vec<(Uuid, String, String, String, String, i64, i64, i64, i64, i64)> = sqlx::query_as(
+        "WITH net AS (
+             SELECT id AS affiliate_id, network(set_masklen(apply_ip, CASE WHEN family(apply_ip) = 4 THEN 24 ELSE 48 END)) AS n
+               FROM affiliates WHERE apply_ip IS NOT NULL
+             UNION
+             SELECT f.id, network(set_masklen(l.ip, CASE WHEN family(l.ip) = 4 THEN 24 ELSE 48 END))
+               FROM affiliates f JOIN login_events l ON l.subject_type = 'customer' AND l.subject_id = f.customer_id
+              WHERE l.success AND l.ip IS NOT NULL
+         ),
+         o AS (
+             SELECT o.id, o.affiliate_id, o.status, split_part(lower(o.email), '@', 2) AS domain, o.flag,
+                    CASE WHEN o.ip IS NULL THEN NULL ELSE network(set_masklen(o.ip, CASE WHEN family(o.ip) = 4 THEN 24 ELSE 48 END)) END AS n
+               FROM orders o
+              WHERE o.affiliate_id IS NOT NULL AND o.status NOT IN ('pending','pending_invoice','failed','cancelled')
+         ),
+         agg AS (
+             SELECT f.id, f.name, f.email, f.code, f.status,
+                    count(o.id) FILTER (WHERE o.flag IS NULL OR o.flag NOT LIKE '%self_referral%') AS orders,
+                    count(o.id) FILTER (WHERE o.status IN ('refunded','partially_refunded')
+                                          AND (o.flag IS NULL OR o.flag NOT LIKE '%self_referral%')) AS refunded,
+                    count(o.id) FILTER (WHERE o.n IS NOT NULL AND EXISTS (SELECT 1 FROM net WHERE net.affiliate_id = f.id AND net.n = o.n)) AS same_network,
+                    count(o.id) FILTER (WHERE o.domain = split_part(lower(f.email), '@', 2) AND NOT (o.domain = ANY($1))) AS same_domain,
+                    count(o.id) FILTER (WHERE o.flag LIKE '%self_referral%') AS self_referral
+               FROM affiliates f LEFT JOIN o ON o.affiliate_id = f.id
+              GROUP BY f.id
+         )
+         SELECT id, name, email, code, status, orders, refunded, same_network, same_domain, self_referral FROM agg
+          WHERE (orders >= 5 AND refunded * 100 > orders * 30) OR same_network > 0 OR same_domain > 0 OR self_referral > 0
+          ORDER BY self_referral + same_network + same_domain DESC, refunded DESC",
+    )
+    .bind(FREE_MAIL)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "items": rows.iter().map(|r| {
+        let rate = if r.5 > 0 { (r.6 as f64 * 1000.0 / r.5 as f64).round() / 10.0 } else { 0.0 };
+        let mut reasons = vec![];
+        if r.5 >= 5 && r.6 * 100 > r.5 * 30 { reasons.push("refund_rate"); }
+        if r.7 > 0 { reasons.push("same_network"); }
+        if r.8 > 0 { reasons.push("same_email_domain"); }
+        if r.9 > 0 { reasons.push("self_referral"); }
+        json!({
+            "id": r.0, "name": r.1, "email": r.2, "code": r.3, "status": r.4, "orders": r.5, "refunded": r.6,
+            "refund_rate_pct": rate, "same_network_orders": r.7, "same_domain_orders": r.8, "self_referral_blocked": r.9,
+            "reasons": reasons,
+        })
+    }).collect::<Vec<_>>() })))
+}
 
 async fn list_affiliates(State(st): State<AppState>, a: AdminUser, Query(q): Query<StatusQ>) -> AppResult<Json<Value>> {
     a.require(&[])?;

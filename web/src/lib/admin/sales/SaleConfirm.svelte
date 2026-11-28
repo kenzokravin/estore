@@ -126,7 +126,8 @@
 		margin: 0;
 	}
 	dt {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		text-transform: uppercase;
 		color: var(--grey-2);
@@ -140,7 +141,8 @@
 	.pv-banner {
 		background: var(--accent);
 		color: var(--white);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 10px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -153,7 +155,8 @@
 		justify-content: center;
 		padding: 10px;
 		border-bottom: 1px solid var(--grey-3);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 10px;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
@@ -176,7 +179,8 @@
 		left: 6px;
 		background: var(--accent);
 		color: var(--white);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 9px;
 		padding: 2px 5px;
 		text-transform: uppercase;
@@ -211,7 +215,8 @@
 		max-width: 260px;
 	}
 	code {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		background: var(--white);
 		padding: 1px 6px;
 	}

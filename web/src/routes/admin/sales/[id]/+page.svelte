@@ -367,7 +367,8 @@
 		display: grid;
 		place-items: center;
 		border: 1px solid var(--grey-3);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
@@ -397,7 +398,8 @@
 	.bn {
 		background: var(--accent);
 		color: var(--white);
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 10px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;

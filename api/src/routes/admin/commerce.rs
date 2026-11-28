@@ -322,6 +322,15 @@ async fn get_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid
     .bind(id)
     .fetch_all(&mut *c)
     .await?;
+    // Units already put back on the shelf by refunds (stock_movements 'return' for this order), per variant;
+    // spread over the order's lines for that variant in line order so the UI can cap new restocks.
+    let mut restocked: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT variant_id, sum(qty)::bigint FROM stock_movements
+         WHERE reason = 'return' AND ref_type = 'order' AND ref_id = $1 GROUP BY variant_id",
+    )
+    .bind(o["number"].as_i64().unwrap_or(0).to_string())
+    .fetch_all(&mut *c)
+    .await?;
     let cur = o["currency"].as_str().unwrap_or("AUD").to_string();
     let m = |k: &str, o: &Value| json!(money::Money::new(o[k].as_i64().unwrap_or(0), &cur));
     o["items"] = json!(items
@@ -330,6 +339,18 @@ async fn get_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid
             let mut i = r.0;
             i["unit"] = m("unit", &i);
             i["line"] = m("line", &i);
+            let qty = i["qty"].as_i64().unwrap_or(0);
+            let vid = i["variant_id"].as_str().and_then(|v| v.parse::<Uuid>().ok());
+            let done = match restocked.iter_mut().find(|r| Some(r.0) == vid) {
+                Some(r) => {
+                    let take = r.1.min(qty).max(0);
+                    r.1 -= take;
+                    take
+                }
+                None => 0,
+            };
+            i["restocked_qty"] = json!(done);
+            i["restockable_qty"] = json!(if vid.is_some() { qty - done } else { 0 });
             i
         })
         .collect::<Vec<_>>());
@@ -353,6 +374,15 @@ async fn get_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid
     .fetch_all(&mut *c)
     .await?;
     o["events"] = json!(events.into_iter().map(|r| r.0).collect::<Vec<_>>());
+    // Refund headroom for the refund form: total minus pending/approved/processed requests.
+    let (claimed,): (i64,) = sqlx::query_as(
+        "SELECT COALESCE(sum(amount), 0)::bigint FROM refund_requests WHERE order_id = $1 AND status IN ('pending','approved','processed')",
+    )
+    .bind(id)
+    .fetch_one(&mut *c)
+    .await?;
+    let total = o["total_amount"].as_i64().unwrap_or(0);
+    o["refundable"] = json!(money::Money::new((total - claimed).max(0), &cur));
     Ok(Json(o))
 }
 

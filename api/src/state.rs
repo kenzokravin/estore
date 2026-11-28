@@ -85,6 +85,7 @@ pub struct Limits {
     pub checkout: RateLimiter,     // card-testing protection
     pub forms: RateLimiter,        // subscribe / contact / apply / register
     pub agent: RateLimiter,        // ACP + MCP
+    pub lockout_notice: RateLimiter, // S5: at most one lockout email per account per hour
 }
 
 impl Default for Limits {
@@ -97,6 +98,7 @@ impl Default for Limits {
             checkout: RateLimiter::new(5, 60),
             forms: RateLimiter::new(5, 60),
             agent: RateLimiter::new(60, 60),
+            lockout_notice: RateLimiter::new(1, 3600),
         }
     }
 }

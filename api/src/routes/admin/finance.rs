@@ -380,6 +380,13 @@ async fn reconciliation(State(st): State<AppState>, a: AdminUser, Query(q): Quer
          UNION ALL
          SELECT 'refund_unlinked', NULL, t.source_id, NULL, t.amount, t.created FROM stripe_balance_txns t
            WHERE t.type = 'refund' AND t.order_id IS NULL AND t.created >= $1 AND t.created < $2
+         UNION ALL
+         -- Invoice orders the process never finished (died between Stripe and our commit), or that
+         -- failed after Stripe already created an invoice (charge_id = Stripe invoice id).
+         SELECT 'invoice_stuck', number, stripe_session, total_aud, NULL::bigint, created_at FROM orders
+           WHERE created_at >= $1 AND created_at < $2
+             AND ((status = 'pending_invoice' AND created_at < now() - interval '15 minutes')
+               OR (status = 'failed' AND stripe_session IS NOT NULL))
          ORDER BY 6 DESC"
     ))
     .bind(start)
@@ -411,6 +418,7 @@ async fn reconciliation(State(st): State<AppState>, a: AdminUser, Query(q): Quer
             "orders": orders, "charges": charges, "matched": matched - count("amount_mismatch") as i64,
             "missing_charge": count("missing_charge"), "missing_order": count("missing_order"),
             "amount_mismatch": count("amount_mismatch"), "refunds_unlinked": count("refund_unlinked"),
+            "invoice_stuck": count("invoice_stuck"),
         },
         "issues": issues.iter().map(|i| json!({
             "kind": i.0, "order_number": i.1, "charge_id": i.2, "order_aud": i.3, "charge_aud": i.4, "at": i.5
@@ -439,7 +447,7 @@ async fn payout(State(st): State<AppState>, a: AdminUser, Path(id): Path<String>
 async fn disputes(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
     a.require(FIN)?;
     let rows: Vec<(String, Option<i64>, i64, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT d.id, o.number, d.amount, d.reason, d.status, d.evidence_due_by, d.created FROM disputes d
+        "SELECT d.id, o.number, COALESCE(d.amount_aud, CASE WHEN upper(d.currency) = 'AUD' THEN d.amount END, 0)::bigint, d.reason, d.status, d.evidence_due_by, d.created FROM disputes d
          LEFT JOIN orders o ON o.id = d.order_id
          ORDER BY (d.status IN ('needs_response','warning_needs_response')) DESC, d.evidence_due_by NULLS LAST, d.created DESC",
     )

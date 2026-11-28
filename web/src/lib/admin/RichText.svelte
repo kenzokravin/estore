@@ -125,7 +125,8 @@
 		padding: 0 10px;
 		border: 1px solid transparent;
 		background: transparent;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		cursor: pointer;
 	}

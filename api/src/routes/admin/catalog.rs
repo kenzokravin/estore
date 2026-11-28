@@ -86,6 +86,7 @@ pub struct VariantIn {
     pub price: i64,
     #[serde(alias = "compare_at_aud")]
     pub compare_at: Option<i64>,
+    /// Opening stock for a new variant only; ignored for existing ones (use `/inventory/adjust`).
     #[serde(default)]
     pub stock: i32,
     pub weight_g: Option<i32>,
@@ -381,7 +382,7 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
             "INSERT INTO variants (id, product_id, sku, options, price, compare_at, stock, weight_g, position)
              VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9)
              ON CONFLICT (id) DO UPDATE SET sku = EXCLUDED.sku, options = EXCLUDED.options, price = EXCLUDED.price,
-               compare_at = EXCLUDED.compare_at, stock = EXCLUDED.stock, weight_g = EXCLUDED.weight_g, position = EXCLUDED.position
+               compare_at = EXCLUDED.compare_at, weight_g = EXCLUDED.weight_g, position = EXCLUDED.position
              WHERE variants.product_id = EXCLUDED.product_id
              RETURNING id",
         )
@@ -400,11 +401,15 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
         if prev.map(|o| o.1) != Some(v.price) {
             log_price(conn, vid, "AUD", prev.map(|o| o.1), Some(v.price), actor).await?;
         }
-        let delta = v.stock - prev.map(|o| o.2).unwrap_or(0);
-        crate::stock::record(conn, &crate::stock::Move {
-            variant_id: vid, qty: delta, reason: if prev.is_some() { "count" } else { "initial" },
-            ref_type: Some("product_editor"), ref_id: None, unit_cost_aud: None, note: None, actor,
-        }).await?;
+        // Stock is only set here for a brand-new variant (opening count). Existing variants ignore the
+        // editor's `stock` (it's a read-only echo): an absolute write would clobber sales/receipts that
+        // landed while the editor was open. Changes go through POST /inventory/adjust (delta + reason).
+        if prev.is_none() {
+            crate::stock::record(conn, &crate::stock::Move {
+                variant_id: vid, qty: v.stock, reason: "initial",
+                ref_type: Some("product_editor"), ref_id: None, unit_cost_aud: None, note: None, actor,
+            }).await?;
+        }
         let new_list = v.prices.list();
         for (cur, old_amt) in old_over.iter().filter(|o| o.0 == vid).map(|o| (o.1.clone(), o.2)) {
             let new_amt = new_list.iter().find(|x| x.currency == cur).map(|x| x.price);

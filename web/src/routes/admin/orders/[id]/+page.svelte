@@ -17,7 +17,18 @@
 		channel: string;
 		total: Money;
 		code: string | null;
-		items: { title: string; options: Record<string, string>; qty: number; line: Money; sku: string }[];
+		items: {
+			id: string;
+			variant_id: string | null;
+			title: string;
+			options: Record<string, string>;
+			qty: number;
+			line: Money;
+			sku: string;
+			restocked_qty?: number;
+			restockable_qty?: number;
+		}[];
+		refundable?: Money;
 		shipping_address: { name: string; line1: string; line2?: string; city: string; state: string; postcode: string; country: string } | null;
 		carrier: string | null;
 		tracking: string | null;
@@ -56,15 +67,60 @@
 			err = (x as Error).message;
 		}
 	}
-	async function refund() {
-		if (!confirm(`Refund order #${o?.number} in full via Stripe? Affiliate commission will be reversed.`)) return;
+	// Refund form: amount (defaults to everything still refundable), reason, and per-line units to put
+	// back on the shelf (capped at sold − already restocked). Partial refunds only restock listed lines.
+	let refunding = $state(false);
+	let rfAmount = $state('');
+	let rfReason = $state('');
+	let rfQty = $state<Record<string, number>>({});
+	let rfBusy = $state(false);
+
+	const zeroDec = (c: string) => c === 'JPY' || c === 'KRW';
+	const toMajor = (minor: number, c: string) => (zeroDec(c) ? String(minor) : (minor / 100).toFixed(2));
+	const toMinor = (v: string, c: string) => Math.round(Number(v) * (zeroDec(c) ? 1 : 100));
+	const left = (it: Order['items'][number]) => Math.max(0, it.restockable_qty ?? (it.variant_id ? it.qty - (it.restocked_qty ?? 0) : 0));
+
+	function openRefund() {
+		if (!o) return;
+		rfAmount = toMajor(o.refundable?.amount ?? o.total.amount, o.total.currency);
+		rfReason = '';
+		rfQty = Object.fromEntries(o.items.map((it) => [it.id, 0]));
+		refunding = true;
+		err = null;
+	}
+
+	async function refund(e: SubmitEvent) {
+		e.preventDefault();
+		if (!o) return;
+		const cur = o.total.currency;
+		const max = o.refundable?.amount ?? o.total.amount;
+		const amount = toMinor(rfAmount, cur);
+		if (!Number.isFinite(amount) || amount <= 0 || amount > max) {
+			err = `Enter an amount between ${toMajor(1, cur)} and ${toMajor(max, cur)}.`;
+			return;
+		}
+		const lines = o.items
+			.map((it) => ({ order_item_id: it.id, qty: Math.min(left(it), Math.max(0, Math.floor(rfQty[it.id] ?? 0))) }))
+			.filter((l) => l.qty > 0);
+		const restockNote = lines.length ? ` and restock ${lines.reduce((n, l) => n + l.qty, 0)} unit(s)` : '';
+		if (!confirm(`Refund ${toMajor(amount, cur)} ${cur} on order #${o.number} via Stripe${restockNote}? Affiliate commission will be reversed.`)) return;
+		rfBusy = true;
+		err = null;
 		try {
-			const r = await adm.post<{ status: 'processed' | 'pending'; needs_approval?: boolean }>(`/orders/${id}/refund`, { restock: true });
+			const r = await adm.post<{ status: 'processed' | 'pending'; needs_approval?: boolean }>(`/orders/${id}/refund`, {
+				amount,
+				reason: rfReason.trim() || undefined,
+				restock: lines.length > 0,
+				restock_items: lines.length ? lines : undefined
+			});
 			msg = r.status === 'pending' ? 'Refund requested — pending owner approval (see Returns).' : 'Refund issued.';
+			refunding = false;
 			await refresh(id);
 			histKey++;
 		} catch (x) {
 			err = (x as Error).message;
+		} finally {
+			rfBusy = false;
 		}
 	}
 </script>
@@ -76,7 +132,7 @@
 			<div class="actions">
 				{#if o.radar_risk_level}<span class="risk {o.radar_risk_level}" title="Stripe Radar score {o.radar_risk_score ?? '—'}">Radar: {o.radar_risk_level}{o.radar_risk_score != null ? ` · ${o.radar_risk_score}` : ''}</span>{/if}
 				<span class="pill {o.status}">{o.status}</span>
-				{#if (data.me?.role === 'owner' || data.me?.role === 'fulfilment') && o.status !== 'refunded'}<button class="btn ghost a-btn" onclick={refund}>Refund</button>{/if}
+				{#if (data.me?.role === 'owner' || data.me?.role === 'fulfilment') && o.status !== 'refunded' && (o.refundable?.amount ?? 1) > 0 && ['paid', 'shipped', 'delivered', 'partially_refunded'].includes(o.status)}<button class="btn ghost a-btn" onclick={openRefund} aria-expanded={refunding}>Refund</button>{/if}
 			</div>
 		{/if}
 	</header>
@@ -89,15 +145,50 @@
 				<section class="a-card">
 					<h2>Items</h2>
 					<table class="a-table">
-						<thead><tr><th>Item</th><th>SKU</th><th class="r">Qty</th><th class="r">Total</th></tr></thead>
+						<thead><tr><th>Item</th><th>SKU</th><th class="r">Qty</th><th class="r">Restocked</th><th class="r">Total</th></tr></thead>
 						<tbody>
 							{#each o.items as it, i (i)}
-								<tr><td>{it.title}<br /><span class="label">{Object.values(it.options).join(' / ')}</span></td><td class="mono">{it.sku}</td><td class="r mono">{it.qty}</td><td class="r mono">{it.line.formatted}</td></tr>
+								<tr><td>{it.title}<br /><span class="label">{Object.values(it.options ?? {}).join(' / ')}</span></td><td class="mono">{it.sku}</td><td class="r mono">{it.qty}</td><td class="r mono">{it.restocked_qty ?? 0}</td><td class="r mono">{it.line.formatted}</td></tr>
 							{/each}
 						</tbody>
-						<tfoot><tr><td colspan="3" class="r label">Total{o.code ? ` (code ${o.code})` : ''}</td><td class="r mono"><strong>{o.total.formatted}</strong></td></tr></tfoot>
+						<tfoot><tr><td colspan="4" class="r label">Total{o.code ? ` (code ${o.code})` : ''}</td><td class="r mono"><strong>{o.total.formatted}</strong></td></tr></tfoot>
 					</table>
 				</section>
+
+				{#if refunding}
+					<form class="a-card" onsubmit={refund}>
+						<h2>Refund</h2>
+						<div class="a-row">
+							<label class="field">
+								<span>Amount ({o.total.currency}) · Max {o.refundable?.formatted ?? o.total.formatted}</span>
+								<input inputmode="decimal" class="mono" required bind:value={rfAmount} />
+							</label>
+							<label class="field grow"><span>Reason</span><input bind:value={rfReason} maxlength="1000" placeholder="e.g. Damaged in transit" /></label>
+						</div>
+						<table class="a-table">
+							<thead><tr><th>Item</th><th class="r">Sold</th><th class="r">Already Restocked</th><th class="r">Restock Now</th></tr></thead>
+							<tbody>
+								{#each o.items as it (it.id)}
+									<tr>
+										<td>{it.title}<br /><span class="label">{it.sku}</span></td>
+										<td class="r mono">{it.qty}</td>
+										<td class="r mono">{it.restocked_qty ?? 0}</td>
+										<td class="r">
+											{#if left(it) > 0}
+												<input class="input sm mono qty" type="number" min="0" max={left(it)} step="1" bind:value={rfQty[it.id]} aria-label="Units of {it.sku} to restock" />
+											{:else}<span class="label">—</span>{/if}
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+						<p class="label">Only the units entered go back into stock. Leave all at 0 to refund without restocking.</p>
+						<div class="actions">
+							<button class="btn" disabled={rfBusy}>{rfBusy ? 'Refunding…' : 'Issue Refund'}</button>
+							<button type="button" class="btn ghost" onclick={() => (refunding = false)}>Cancel</button>
+						</div>
+					</form>
+				{/if}
 
 				{#if o.status === 'paid'}
 					<form class="a-card" onsubmit={ship}>
@@ -183,6 +274,17 @@
 		font-size: 11px;
 		color: #3a3a38;
 		word-break: break-word;
+	}
+	.grow {
+		flex: 1;
+	}
+	.qty {
+		max-width: 72px;
+		text-align: right;
+	}
+	.actions {
+		display: flex;
+		gap: 8px;
 	}
 	address {
 		font-style: normal;

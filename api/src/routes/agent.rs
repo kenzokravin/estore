@@ -17,7 +17,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use uuid::Uuid;
 
 use crate::{
-    audit::AuditCtx,
+    audit::{self, AuditCtx},
     auth::{random_token, ClientInfo},
     cart,
     catalog::{self, strip_html, Pricing},
@@ -501,7 +501,28 @@ async fn charge_and_order(st: &AppState, client: &ClientInfo, id: &str, token: &
     kv(&mut f, "receipt_email", &email);
     kv(&mut f, "metadata[acp_session]", id);
     let key = format!("acp-{id}-{}", &crate::auth::hash_token(token)[..16]);
-    let pi = stripe::post(st, "/payment_intents", &f, Some(&key)).await?;
+    // Crash safety: a PaymentIntent already taken for this session (recorded below, or recovered by the
+    // stale-session tick) is reused instead of charging again — even if the retry brings a new token.
+    let (prior,): (Option<String>,) = sqlx::query_as("SELECT payment_intent FROM acp_sessions WHERE id = $1").bind(id).fetch_one(&st.db).await?;
+    let existing = match prior.filter(|p| p.starts_with("pi_") && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+        Some(p) => Some(stripe::get(st, &format!("/payment_intents/{p}")).await?).filter(|pi| pi["status"] == "succeeded" || pi["status"] == "processing"),
+        None => None,
+    };
+    let pi = match existing {
+        Some(pi) => {
+            if pi["amount"].as_i64() != Some(q.total) || !pi["currency"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(&currency)) {
+                // The session changed after a charge was already taken: never charge twice, hand to a human.
+                tracing::error!(id, pi = %pi["id"], "acp session already paid with a different amount");
+                return Ok(acp_error(StatusCode::CONFLICT, "payment_exists", "A payment already exists for this session; contact support"));
+            }
+            pi
+        }
+        None => {
+            let pi = stripe::post(st, "/payment_intents", &f, Some(&key)).await?;
+            sqlx::query("UPDATE acp_sessions SET payment_intent = $2 WHERE id = $1").bind(id).bind(pi["id"].as_str()).execute(&st.db).await?;
+            pi
+        }
+    };
     if pi["status"] != "succeeded" && pi["status"] != "processing" {
         release(st, id).await;
         return Ok(acp_error(StatusCode::PAYMENT_REQUIRED, "payment_declined", "Payment was not successful"));
@@ -524,6 +545,7 @@ async fn charge_and_order(st: &AppState, client: &ClientInfo, id: &str, token: &
         stripe_session: Some(id.to_string()),
         channel: "agentic".into(),
         source: source.map(str::to_string),
+        ip: client.ip.map(|i| i.to_string()),
         items: q
             .lines
             .iter()
@@ -555,6 +577,54 @@ async fn charge_and_order(st: &AppState, client: &ClientInfo, id: &str, token: &
     st.invalidate();
     orders::send_confirmation(st, &o, number).await;
     Ok(Json(render_session(st, id).await?).into_response())
+}
+
+/// Background tick: a session stuck `in_progress` for > 10 min with no order means the process died
+/// mid-completion. Put it back to `ready_for_payment` (audited) so the agent can retry. If Stripe already
+/// holds a PaymentIntent for it, record that on the session first: the retried completion then reuses
+/// it, so the buyer is never charged twice.
+pub async fn release_stale(st: &AppState) -> anyhow::Result<()> {
+    let stale: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT id, payment_intent FROM acp_sessions
+         WHERE status = 'in_progress' AND order_id IS NULL AND updated_at < now() - interval '10 minutes' LIMIT 50",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    for (id, pi) in stale {
+        let mut found = pi.clone();
+        if found.is_none() && st.cfg.stripe_secret.is_some() {
+            let q = format!("metadata['acp_session']:'{}'", id.replace(['\'', '\\'], ""));
+            let path = format!("/payment_intents/search?query={}", url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>());
+            match stripe::get(st, &path).await {
+                Ok(r) => {
+                    found = r["data"].as_array().and_then(|d| {
+                        d.iter().find(|p| p["status"] == "succeeded" || p["status"] == "processing").and_then(|p| p["id"].as_str()).map(str::to_string)
+                    });
+                }
+                Err(e) => {
+                    // Can't prove there's no charge: leave it for the next tick rather than risk a double charge.
+                    tracing::warn!(error = %e, id, "acp stale check: stripe search failed");
+                    continue;
+                }
+            }
+        }
+        let mut tx = st.db.begin().await?;
+        let r = sqlx::query(
+            "UPDATE acp_sessions SET status = 'ready_for_payment', payment_intent = COALESCE(payment_intent, $2), updated_at = now()
+             WHERE id = $1 AND status = 'in_progress' AND order_id IS NULL",
+        )
+        .bind(&id)
+        .bind(&found)
+        .execute(&mut *tx)
+        .await?;
+        if r.rows_affected() > 0 {
+            audit::record(&mut tx, &AuditCtx::system(), "acp.session_released", "acp_session", Some(id.clone()),
+                Some(json!({"status": "in_progress"})), Some(json!({"status": "ready_for_payment", "payment_intent": found}))).await?;
+        }
+        tx.commit().await?;
+        tracing::warn!(id, payment_intent = ?found, "released stale acp session");
+    }
+    Ok(())
 }
 
 fn agent_name(ua: &str) -> &'static str {

@@ -100,10 +100,21 @@ async fn validate_restock(conn: &mut sqlx::PgConnection, order_id: Uuid, lines: 
             None => merged.push(l),
         }
     }
+    // Units already back on the shelf from earlier refunds on this order.
+    let done: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT m.variant_id, sum(m.qty)::bigint FROM stock_movements m JOIN orders o ON m.ref_id = o.number::text
+         WHERE o.id = $1 AND m.reason = 'return' AND m.ref_type = 'order' GROUP BY m.variant_id",
+    )
+    .bind(order_id)
+    .fetch_all(&mut *conn)
+    .await?;
     for m in &merged {
-        let max = sold.iter().find(|s| s.0 == m.variant_id).map(|s| s.1).unwrap_or(0);
-        if m.qty as i64 > max {
+        let Some(sold_qty) = sold.iter().find(|s| s.0 == m.variant_id).map(|s| s.1) else {
             return Err(AppError::unprocessable("invalid_restock", "Restock lines must match items on the order"));
+        };
+        let left = sold_qty - done.iter().find(|d| d.0 == m.variant_id).map(|d| d.1).unwrap_or(0);
+        if m.qty as i64 > left {
+            return Err(AppError::unprocessable("invalid_restock", format!("Only {} unit(s) of that item can still be restocked", left.max(0))));
         }
     }
     Ok(merged)

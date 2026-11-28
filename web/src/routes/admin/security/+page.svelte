@@ -9,7 +9,7 @@
 			<h2>Two-Factor Authentication</h2>
 			{#if data.me?.totp_enabled}
 				<p><span class="pill on">On</span> Your account requires an authenticator code at sign-in.</p>
-				<p class="hint">Lost your device? Another owner can reset your 2FA from the admins list. Re-enrolling generates a new secret and signs out other sessions.</p>
+				<p class="hint">Re-enrolling needs a code from your current authenticator, then generates a new secret and signs out your other sessions. Each code works once. Lost your device? Ask the owner to reset your account.</p>
 				<div><a class="btn ghost a-btn" href="/admin/security/totp">Re-Enrol Authenticator</a></div>
 			{:else}
 				<p><span class="pill draft">Off</span> {data.me?.role === 'owner' || data.me?.role === 'finance' ? 'Required for your role.' : 'Strongly recommended.'}</p>

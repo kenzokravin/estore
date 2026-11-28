@@ -120,7 +120,44 @@
 		if (!p) return;
 		const v = field === 'price_aud' ? toMinor(raw) : Number(raw);
 		if (v == null || Number.isNaN(v)) return;
-		for (const x of p.variants) x[field] = v;
+		// Stock: opening count for unsaved variants only; saved ones change via Adjust.
+		for (const x of p.variants) if (field === 'price_aud' || !x.id) x[field] = v;
+	}
+
+	// Saved variants: stock is read-only here (the api ignores it on save, so a stale editor can't
+	// overwrite sales that happened meanwhile). Changes are deltas via POST /inventory/adjust.
+	const canAdjust = $derived(data.me?.role === 'owner' || data.me?.role === 'fulfilment');
+	let adjusting = $state<string | null>(null);
+	let adjQty = $state('');
+	let adjReason = $state<'adjust' | 'damage' | 'count'>('count');
+	let adjNote = $state('');
+	let adjBusy = $state(false);
+	let adjErr = $state<string | null>(null);
+
+	function openAdjust(v: VariantIn) {
+		adjusting = adjusting === v.id ? null : (v.id ?? null);
+		adjQty = '';
+		adjReason = 'count';
+		adjNote = '';
+		adjErr = null;
+	}
+
+	async function adjust(v: VariantIn) {
+		const qty = Math.trunc(Number(adjQty));
+		if (!v.id || !qty) return (adjErr = 'Enter a non-zero change, e.g. 5 or -2.');
+		if (!adjNote.trim()) return (adjErr = 'Add a note explaining the change.');
+		adjBusy = true;
+		adjErr = null;
+		try {
+			const row = await adm.post<{ stock: number }>('/inventory/adjust', { variant_id: v.id, qty, reason: adjReason, note: adjNote.trim() });
+			v.stock = row.stock;
+			adjusting = null;
+			saved = `Stock for ${v.sku} is now ${row.stock}`;
+		} catch (x) {
+			adjErr = (x as Error).message;
+		} finally {
+			adjBusy = false;
+		}
 	}
 
 	async function addImages(e: Event) {
@@ -259,7 +296,7 @@
 					<h2>Variants · {p.variants.length}</h2>
 					<div class="bulk">
 						<label class="field"><span>Set All Prices (AUD)</span><input inputmode="decimal" onchange={(e) => setAll('price_aud', e.currentTarget.value)} /></label>
-						<label class="field"><span>Set All Stock</span><input inputmode="numeric" onchange={(e) => setAll('stock', e.currentTarget.value)} /></label>
+						<label class="field"><span>Opening Stock (New Variants)</span><input inputmode="numeric" onchange={(e) => setAll('stock', e.currentTarget.value)} /></label>
 					</div>
 					<div class="scroll">
 						<table class="a-table vt">
@@ -271,13 +308,36 @@
 										<td><input class="input sm mono" bind:value={v.sku} /></td>
 										<td><input class="input sm mono" inputmode="decimal" value={toMajor(v.price_aud)} onchange={(e) => (v.price_aud = toMinor(e.currentTarget.value) ?? 0)} /></td>
 										<td><input class="input sm mono" inputmode="decimal" value={toMajor(v.compare_at_aud)} onchange={(e) => (v.compare_at_aud = toMinor(e.currentTarget.value))} /></td>
-										<td><input class="input sm mono" type="number" min="0" bind:value={v.stock} /></td>
+										<td>
+											{#if v.id}
+												<span class="stock mono">{v.stock}</span>
+												{#if canAdjust}<button type="button" class="link" onclick={() => openAdjust(v)} aria-expanded={adjusting === v.id}>Adjust</button>{/if}
+											{:else}
+												<input class="input sm mono" type="number" min="0" bind:value={v.stock} aria-label="Opening stock for {v.sku}" />
+											{/if}
+										</td>
 										<td>
 											<button type="button" class="link" onclick={() => (expanded = expanded === i ? null : i)}>
 												{Object.keys(v.prices).length ? `${Object.keys(v.prices).length} set` : 'Auto'}
 											</button>
 										</td>
 									</tr>
+									{#if v.id && adjusting === v.id}
+										<tr class="fx">
+											<td colspan="6">
+												<div class="adj">
+													<label class="field"><span>Change (±)</span><input class="mono" inputmode="numeric" placeholder="e.g. -2" bind:value={adjQty} /></label>
+													<label class="field"><span>Reason</span>
+														<select bind:value={adjReason}><option value="count">Stock Count</option><option value="damage">Damage</option><option value="adjust">Adjustment</option></select>
+													</label>
+													<label class="field grow"><span>Note</span><input bind:value={adjNote} placeholder="Required — e.g. Cycle count 28 Nov" /></label>
+													<button type="button" class="btn a-btn" disabled={adjBusy} onclick={() => adjust(v)}>{adjBusy ? 'Saving…' : 'Apply'}</button>
+												</div>
+												<p class="hint">Applied immediately as a stock movement (not on Save). Current: {v.stock}{adjQty && Number(adjQty) ? ` → ${v.stock + Math.trunc(Number(adjQty))}` : ''}.</p>
+												{#if adjErr}<p class="notice err" role="alert">{adjErr}</p>{/if}
+											</td>
+										</tr>
+									{/if}
 									{#if expanded === i}
 										<tr class="fx">
 											<td colspan="6">
@@ -448,7 +508,8 @@
 		border: 0;
 		text-decoration: underline;
 		cursor: pointer;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 	}
 	.fx td {
@@ -472,5 +533,20 @@
 		:global(.a-grid) {
 			grid-template-columns: 1fr !important;
 		}
+	}
+	.stock {
+		display: inline-block;
+		min-width: 3ch;
+		margin-right: 8px;
+	}
+	.adj {
+		display: flex;
+		gap: 12px;
+		align-items: flex-end;
+		flex-wrap: wrap;
+	}
+	.adj .grow {
+		flex: 1;
+		min-width: 200px;
 	}
 </style>

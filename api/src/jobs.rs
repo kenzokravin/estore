@@ -14,7 +14,7 @@ use crate::{
     orders::html_escape,
     routes::{
         admin::{deliver_campaign, roll_recurring, sales},
-        stripe_webhook,
+        agent, stripe_webhook,
     },
     settings,
     state::AppState,
@@ -55,6 +55,9 @@ async fn run(st: &AppState) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM carts WHERE updated_at < now() - interval '30 days'").execute(&st.db).await?;
     sqlx::query("DELETE FROM webhook_events WHERE received_at < now() - interval '90 days'").execute(&st.db).await?;
     sqlx::query("DELETE FROM checkouts WHERE created_at < now() - interval '7 days'").execute(&st.db).await?;
+    if let Err(e) = agent::release_stale(st).await {
+        tracing::warn!(error = %e, "acp stale-session release failed");
+    }
 
     let due: Vec<(Uuid,)> = sqlx::query_as(
         "UPDATE campaigns SET status = 'sending' WHERE status = 'scheduled' AND scheduled_at <= now() RETURNING id",
@@ -95,14 +98,32 @@ async fn daily(st: &AppState) -> anyhow::Result<()> {
     if let Err(e) = stripe_webhook::nightly_sync(st).await {
         tracing::warn!(error = %e, "stripe balance sync failed");
     }
-    // S20: truncate login IPs older than 30 days to /24 (IPv4) or /48 (IPv6).
-    sqlx::query(
-        "UPDATE login_events SET ip = network(set_masklen(ip, CASE WHEN family(ip) = 4 THEN 24 ELSE 48 END))::inet
-         WHERE at < now() - interval '30 days' AND masklen(ip) IN (32, 128)",
-    )
-    .execute(&st.db)
-    .await?;
+    truncate_ips(st).await?;
     Ok(())
+}
+
+/// S20: IPs older than 30 days are truncated to /24 (IPv4) or /48 (IPv6) in every table that stores
+/// them. `visits`, `contact_messages` and the session tables never store an IP. `audit_log` keeps
+/// full IPs: it is append-only by design (DB trigger rejects UPDATE) — see SECURITY.md S20.
+pub const IP_TABLES: &[(&str, &str, &str)] = &[
+    ("login_events", "ip", "at"),
+    ("orders", "ip", "created_at"),
+    ("affiliates", "apply_ip", "created_at"),
+];
+
+pub async fn truncate_ips(st: &AppState) -> anyhow::Result<u64> {
+    let mut n = 0;
+    for (table, col, at) in IP_TABLES {
+        // Static identifiers from the const above (S8: no user input in SQL text).
+        n += sqlx::query(&format!(
+            "UPDATE {table} SET {col} = network(set_masklen({col}, CASE WHEN family({col}) = 4 THEN 24 ELSE 48 END))::inet
+             WHERE {at} < now() - interval '30 days' AND {col} IS NOT NULL AND masklen({col}) IN (32, 128)"
+        ))
+        .execute(&st.db)
+        .await?
+        .rows_affected();
+    }
+    Ok(n)
 }
 
 async fn low_stock_email(st: &AppState) -> anyhow::Result<()> {

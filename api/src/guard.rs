@@ -29,7 +29,7 @@ fn origin_of(url: &str) -> &str {
 pub async fn origin_check(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let path = req.uri().path();
-    let exempt = path.starts_with("/api/stripe/") || path.starts_with("/agent") || path == "/api/unsubscribe";
+    let exempt = path.starts_with("/api/stripe/") || path.starts_with("/api/ses/") || path.starts_with("/agent") || path == "/api/unsubscribe";
     if !safe && !exempt {
         let h = req.headers();
         if h.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("cross-site") {

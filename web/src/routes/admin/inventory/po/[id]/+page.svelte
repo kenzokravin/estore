@@ -293,7 +293,8 @@
 		margin: 0;
 	}
 	dt {
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		text-transform: uppercase;
 		color: var(--grey-2);

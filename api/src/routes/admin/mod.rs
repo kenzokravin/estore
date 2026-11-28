@@ -98,6 +98,19 @@ mod tests {
     use super::csv_cell;
 
     #[test]
+    fn totp_step_matches_window_only() {
+        let secret = totp_rs::Secret::Raw(b"12345678901234567890".to_vec()).to_encoded().to_string();
+        let t = totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30, b"12345678901234567890".to_vec()).unwrap();
+        let now = 1_700_000_000u64;
+        let cur = (now / 30) as i64;
+        assert_eq!(super::totp_step(&secret, &t.generate(now), now), Some(cur));
+        assert_eq!(super::totp_step(&secret, &t.generate(now - 30), now), Some(cur - 1));
+        assert_eq!(super::totp_step(&secret, &t.generate(now + 30), now), Some(cur + 1));
+        assert_eq!(super::totp_step(&secret, &t.generate(now - 90), now), None);
+        assert_eq!(super::totp_step(&secret, "12345", now), None);
+    }
+
+    #[test]
     fn csv_cells_neutralise_formulas() {
         assert_eq!(csv_cell("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
         assert_eq!(csv_cell("@SUM(A1)"), "\"'@SUM(A1)\"");
@@ -127,6 +140,7 @@ async fn login(
     st.limits.login_ip.ip(client.ip)?;
     let email = b.email.trim().to_ascii_lowercase();
     if !st.limits.login_account.check(&format!("a:{email}")) {
+        auth::lockout_notice(&st, "admin", &email);
         return Err(AppError::TooMany);
     }
     let row: Option<(Uuid, String, String, Option<String>)> =
@@ -138,10 +152,14 @@ async fn login(
         auth::dummy_verify(&b.password);
     }
     let verified = row.as_ref().filter(|r| auth::verify_password(&b.password, &r.1));
-    let totp_ok = verified.is_some_and(|r| match &r.3 {
-        None => true,
-        Some(secret) => b.totp.as_deref().is_some_and(|code| check_totp(secret, code)),
-    });
+    let totp_ok = match verified {
+        None => false,
+        Some(r) => match (&r.3, b.totp.as_deref()) {
+            (None, _) => true,
+            (Some(secret), Some(code)) => accept_totp(&st.db, r.0, secret, code).await?,
+            (Some(_), None) => false,
+        },
+    };
     auth::login_event(&st.db, "admin", row.as_ref().map(|r| r.0), &email, &client, totp_ok).await;
     let mut tx = st.db.begin().await?;
     if !totp_ok {
@@ -178,12 +196,44 @@ async fn login(
     Ok((jar.add(c), Json(json!({ "id": id, "email": email, "role": role, "totp_enabled": has_secret, "totp_required": !mfa_ok }))))
 }
 
-fn check_totp(secret_b32: &str, code: &str) -> bool {
-    let Some(secret) = totp_rs::Secret::Encoded(secret_b32.to_string()).to_bytes().ok() else { return false };
-    totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30, secret)
-        .ok()
-        .and_then(|t| t.check_current(code.trim()).ok())
-        .unwrap_or(false)
+/// 30 s time-step a 6-digit code matches (current ±1 step for clock skew), constant-time compare.
+fn totp_step(secret_b32: &str, code: &str, now: u64) -> Option<i64> {
+    let secret = totp_rs::Secret::Encoded(secret_b32.to_string()).to_bytes().ok()?;
+    let t = totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30, secret).ok()?;
+    let code = code.trim();
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let cur = now / 30;
+    // Check every candidate (no early exit) so timing doesn't reveal which step matched.
+    let mut hit = None;
+    for step in [cur.saturating_sub(1), cur, cur + 1] {
+        if ct_eq(t.generate(step * 30).as_bytes(), code.as_bytes()) {
+            hit = Some(step as i64);
+        }
+    }
+    hit
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// S5 replay protection: a valid code is accepted only if its time-step is newer than the last one
+/// this admin used. The claim is a single conditional UPDATE, so two concurrent uses of the same code
+/// can't both win.
+async fn accept_totp<'e, E: sqlx::PgExecutor<'e>>(db: E, admin_id: Uuid, secret_b32: &str, code: &str) -> AppResult<bool> {
+    let Some(step) = totp_step(secret_b32, code, now_secs()) else { return Ok(false) };
+    let won: Option<(Uuid,)> = sqlx::query_as("UPDATE admins SET totp_last_step = $2 WHERE id = $1 AND totp_last_step < $2 RETURNING id")
+        .bind(admin_id)
+        .bind(step)
+        .fetch_optional(db)
+        .await?;
+    Ok(won.is_some())
 }
 
 async fn logout(State(st): State<AppState>, a: AdminUser, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
@@ -208,13 +258,44 @@ async fn me(State(st): State<AppState>, a: AdminUser, jar: CookieJar) -> AppResu
     Ok(Json(json!({ "id": a.id, "email": a.email, "role": a.role, "totp_enabled": enabled, "totp_required": !mfa_ok })))
 }
 
-/// Start TOTP enrolment: returns a fresh secret + otpauth URL (QR). Not active until verified.
-async fn totp_setup(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct TotpSetup {
+    /// Required when TOTP is already on (re-enrolment): a valid, unused code from the current device.
+    current_code: Option<String>,
+}
+
+/// Start TOTP enrolment: returns a fresh secret + otpauth URL (QR). The secret is stored as
+/// `totp_pending` and only replaces the active one when `/totp/verify` succeeds. Re-enrolling an
+/// account that already has TOTP needs `current_code` (a stolen session alone can't swap the device).
+async fn totp_setup(State(st): State<AppState>, a: AdminUser, body: Option<Json<TotpSetup>>) -> AppResult<Json<Value>> {
+    let b = body.map(|b| b.0).unwrap_or_default();
+    let (active,): (Option<String>,) = sqlx::query_as("SELECT totp_secret FROM admins WHERE id = $1").bind(a.id).fetch_one(&st.db).await?;
+    if let Some(secret) = &active {
+        st.limits.login_ip.ip(a.client.ip)?;
+        if !st.limits.login_account.check(&format!("a:{}", a.email)) {
+            return Err(AppError::TooMany);
+        }
+        let code = b.current_code.as_deref().filter(|c| !c.trim().is_empty()).ok_or_else(|| {
+            AppError::unprocessable("current_code_required", "Enter a code from your current authenticator to re-enrol")
+        })?;
+        if !accept_totp(&st.db, a.id, secret, code).await? {
+            let mut tx = st.db.begin().await?;
+            audit::record(&mut tx, &a.ctx(), "admin.totp_setup_failed", "admin", Some(a.id.to_string()), None,
+                Some(json!({"reason": "current_code"}))).await?;
+            tx.commit().await?;
+            return Err(AppError::unprocessable("invalid_code", "That code didn't match your current authenticator (codes work once)"));
+        }
+    }
     let mut raw = [0u8; 20];
     rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut raw);
     let secret = totp_rs::Secret::Raw(raw.to_vec());
     let b32 = secret.to_encoded().to_string();
-    sqlx::query("UPDATE admins SET totp_pending = $2 WHERE id = $1").bind(a.id).bind(&b32).execute(&st.db).await?;
+    let mut tx = st.db.begin().await?;
+    sqlx::query("UPDATE admins SET totp_pending = $2 WHERE id = $1").bind(a.id).bind(&b32).execute(&mut *tx).await?;
+    audit::record(&mut tx, &a.ctx(), "admin.totp_setup", "admin", Some(a.id.to_string()), None,
+        Some(json!({"reenrol": active.is_some()}))).await?;
+    tx.commit().await?;
     let url = format!(
         "otpauth://totp/Southstar:{}?secret={b32}&issuer=Southstar&algorithm=SHA1&digits=6&period=30",
         url::form_urlencoded::byte_serialize(a.email.as_bytes()).collect::<String>()
@@ -230,18 +311,36 @@ struct TotpVerify {
 
 async fn totp_verify(State(st): State<AppState>, a: AdminUser, jar: CookieJar, Json(b): Json<TotpVerify>) -> AppResult<Json<Value>> {
     st.limits.login_ip.ip(a.client.ip)?;
-    let (pending,): (Option<String>,) = sqlx::query_as("SELECT totp_pending FROM admins WHERE id = $1").bind(a.id).fetch_one(&st.db).await?;
+    let (pending, had): (Option<String>, bool) =
+        sqlx::query_as("SELECT totp_pending, totp_secret IS NOT NULL FROM admins WHERE id = $1").bind(a.id).fetch_one(&st.db).await?;
     let pending = pending.ok_or_else(|| AppError::unprocessable("no_enrolment", "Start setup first"))?;
-    if !check_totp(&pending, &b.code) {
+    let Some(step) = totp_step(&pending, &b.code, now_secs()) else {
+        let mut tx = st.db.begin().await?;
+        audit::record(&mut tx, &a.ctx(), "admin.totp_verify_failed", "admin", Some(a.id.to_string()), None, None).await?;
+        tx.commit().await?;
         return Err(AppError::unprocessable("invalid_code", "That code didn't match — check your authenticator's clock"));
-    }
+    };
     let mut tx = st.db.begin().await?;
-    sqlx::query("UPDATE admins SET totp_secret = totp_pending, totp_pending = NULL WHERE id = $1").bind(a.id).execute(&mut *tx).await?;
+    // Swap only the pending secret we just checked (a concurrent setup may have replaced it). The
+    // verified step becomes the last used one, so this exact code can't then be replayed at sign-in.
+    let swapped = sqlx::query(
+        "UPDATE admins SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = GREATEST(totp_last_step, $3)
+         WHERE id = $1 AND totp_pending = $2",
+    )
+    .bind(a.id)
+    .bind(&pending)
+    .bind(step)
+    .execute(&mut *tx)
+    .await?;
+    if swapped.rows_affected() == 0 {
+        return Err(AppError::Conflict("enrolment_changed", "Setup was restarted elsewhere — scan the new code".into()));
+    }
     // Other sessions predate MFA: revoke them; this one becomes fully authorised.
     let token = jar.get(ADMIN_COOKIE).map(|c| auth::hash_token(c.value())).unwrap_or_default();
     sqlx::query("DELETE FROM admin_sessions WHERE admin_id = $1 AND token_hash <> $2").bind(a.id).bind(&token).execute(&mut *tx).await?;
     sqlx::query("UPDATE admin_sessions SET mfa_ok = true WHERE token_hash = $1").bind(&token).execute(&mut *tx).await?;
-    audit::record(&mut tx, &a.ctx(), "admin.totp_enabled", "admin", Some(a.id.to_string()), None, None).await?;
+    audit::record(&mut tx, &a.ctx(), if had { "admin.totp_reenrolled" } else { "admin.totp_enabled" }, "admin",
+        Some(a.id.to_string()), None, None).await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true, "totp_enabled": true })))
 }

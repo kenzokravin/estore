@@ -21,7 +21,8 @@
 		border: 0;
 		background: none;
 		padding: 10px 14px;
-		font-family: var(--font-mono);
+		font-family: var(--font-body);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
