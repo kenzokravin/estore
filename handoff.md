@@ -36,9 +36,17 @@ Tests: `cd api; $env:DATABASE_URL="postgres://southstar:southstar@localhost:5432
 ## Next up (queued, specced)
 
 1. **Backups** (PLAN 56–59): nightly encrypted `pg_dump` → Lightsail bucket + **Cloudflare R2**, `backup_runs` monitoring + Critical To-Do on failure, monthly restore test, superadmin Export (encrypted ZIP: CSVs + dump), retention pruning (analytics only; never financial/audit). Deploy steps already in `deploy.md` §8.
-2. Product reviews (SEO stars) — not specced yet.
-3. Localisation — **parked** (English-only; plan kept in PLAN 41–49).
-4. Admin MCP — **parked** (PLAN 40).
+2. **Affiliate offers & counter-terms** (agreed 2026-11-29, not built). Email is already required on the apply form. Flow:
+   - Apply → auto "application received" email.
+   - Admin on affiliate profile: **Approve** (default terms 10% buyer / 10% commission / 30-day hold), **Counter-Offer** (edit commission %, buyer discount %, hold days, custom code, optional extras e.g. flat fee per video / free product, personal message), or **Decline** (optional message).
+   - Offer email → secure tokenised offer page (single-purpose, expires 14 days, no password). Affiliate can **Accept** (tick Affiliate Terms → record terms version + timestamp + IP; creates account + code + welcome email), **Counter back** (numbers + note → admin email + To-Do; admin accepts / re-counters / declines), or **Decline**.
+   - Negotiation timeline on the admin affiliate profile; everything audited. Optional 7-day reminder; expired offers → To-Do.
+   - Versioned `/legal/affiliate-terms` placeholder (needs legal review). Renegotiate terms for active affiliates later; new terms apply to sales after acceptance only.
+   - **Follower counts: self-reported only** (on the apply form, shown as "Self-reported"). Automatic follower checks via platform APIs were considered and **dropped**.
+3. Product reviews (SEO stars) — not specced yet.
+4. Localisation — **parked** (English-only; plan kept in PLAN 41–49).
+5. Admin MCP — **parked** (PLAN 40).
+6. Optional: breach-password check (Have I Been Pwned k-anonymity) on admin/customer password set — suggested, not decided.
 
 ## Open decisions / owner actions
 
