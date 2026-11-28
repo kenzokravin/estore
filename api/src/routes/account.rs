@@ -31,6 +31,7 @@ pub fn router() -> Router<AppState> {
         .route("/account/magic-link", post(magic_request))
         .route("/account/magic", get(magic_verify))
         .route("/account/me", get(me))
+        .route("/account/reauth", post(reauth))
         .route("/account/orders", get(orders))
         .route("/account/addresses", get(addresses).post(add_address))
         .route("/account/addresses/{id}", delete(delete_address))
@@ -59,18 +60,51 @@ pub fn safe_next(next: Option<String>) -> String {
         .unwrap_or_else(|| "/account".into())
 }
 
-/// New session on every login (rotation): the previous cookie's session is revoked.
-async fn start_session(st: &AppState, jar: CookieJar, customer_id: Uuid) -> AppResult<CookieJar> {
+/// New session on every login (rotation): the previous cookie's session is revoked. S21: 180-day
+/// rolling session at the account's current epoch; device + /24 network kept for the session list.
+async fn start_session(st: &AppState, jar: CookieJar, customer_id: Uuid, client: &ClientInfo) -> AppResult<CookieJar> {
     if let Some(old) = jar.get(CUSTOMER_COOKIE) {
         sqlx::query("DELETE FROM customer_sessions WHERE token_hash = $1").bind(auth::hash_token(old.value())).execute(&st.db).await?;
     }
     let token = auth::random_token();
-    sqlx::query("INSERT INTO customer_sessions (token_hash, customer_id, expires_at) VALUES ($1,$2, now() + interval '60 days')")
-        .bind(auth::hash_token(&token))
-        .bind(customer_id)
-        .execute(&st.db)
-        .await?;
-    Ok(jar.add(auth::cookie(st, CUSTOMER_COOKIE, token, 60)))
+    sqlx::query(
+        "INSERT INTO customer_sessions (token_hash, customer_id, expires_at, epoch, user_agent, ip_net)
+         SELECT $1, $2, now() + make_interval(days => $3::int), session_epoch, $4, $5::cidr FROM customers WHERE id = $2",
+    )
+    .bind(auth::hash_token(&token))
+    .bind(customer_id)
+    .bind(auth::CUSTOMER_SESSION_DAYS as i32)
+    .bind(&client.user_agent)
+    .bind(auth::ip_net(client.ip))
+    .execute(&st.db)
+    .await?;
+    Ok(jar.add(auth::cookie(st, CUSTOMER_COOKIE, token, auth::CUSTOMER_SESSION_DAYS)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReauthBody {
+    password: String,
+}
+
+/// S21 re-auth: confirm the password to unlock sensitive changes on this session for 15 minutes.
+/// Accounts without a password use a magic link (a fresh sign-in counts as re-auth).
+async fn reauth(State(st): State<AppState>, c: Customer, Json(b): Json<ReauthBody>) -> AppResult<Json<Value>> {
+    st.limits.login_ip.ip(c.client.ip)?;
+    if !st.limits.login_account.check(&format!("c:{}", c.email)) {
+        return Err(AppError::TooMany);
+    }
+    let (hash,): (Option<String>,) = sqlx::query_as("SELECT password_hash FROM customers WHERE id = $1").bind(c.id).fetch_one(&st.db).await?;
+    let Some(hash) = hash else {
+        return Err(AppError::unprocessable("use_magic_link", "Your account signs in by email link — request one to confirm it's you"));
+    };
+    let ok = auth::verify_password(&b.password, &hash);
+    auth::login_event(&st.db, "customer", Some(c.id), &c.email, &c.client, ok).await;
+    if !ok {
+        return Err(AppError::unprocessable("invalid_credentials", "That password isn't right"));
+    }
+    sqlx::query("UPDATE customer_sessions SET last_auth_at = now() WHERE token_hash = $1").bind(&c.session).execute(&st.db).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -105,7 +139,7 @@ async fn register(
     .fetch_optional(&st.db)
     .await?;
     let (id,) = row.ok_or_else(|| AppError::unprocessable("email_taken", "An account with that email exists — sign in, or use an email link"))?;
-    let jar = start_session(&st, jar, id).await?;
+    let jar = start_session(&st, jar, id, &client).await?;
     Ok((jar, Json(json!({ "ok": true }))))
 }
 
@@ -143,7 +177,7 @@ async fn login(
     if !ok {
         return Err(AppError::unprocessable("invalid_credentials", "Email or password is incorrect"));
     }
-    let jar = start_session(&st, jar, row.map(|r| r.0).unwrap_or_default()).await?;
+    let jar = start_session(&st, jar, row.map(|r| r.0).unwrap_or_default(), &client).await?;
     Ok((jar, Json(json!({ "ok": true }))))
 }
 
@@ -226,6 +260,7 @@ async fn magic_verify(State(st): State<AppState>, client: ClientInfo, jar: Cooki
                 .execute(&mut *tx)
                 .await?;
             sqlx::query("DELETE FROM customer_sessions WHERE customer_id = $1").bind(id).execute(&mut *tx).await?;
+            sqlx::query("UPDATE customers SET session_epoch = session_epoch + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;
             id
         }
         Some((id, false)) => id,
@@ -242,7 +277,7 @@ async fn magic_verify(State(st): State<AppState>, client: ClientInfo, jar: Cooki
     };
     tx.commit().await?;
     auth::login_event(&st.db, "customer", Some(id), &email, &client, true).await;
-    let jar = start_session(&st, jar, id).await?;
+    let jar = start_session(&st, jar, id, &client).await?;
     Ok((jar, Redirect::to(&safe_next(q.next))))
 }
 
@@ -380,6 +415,7 @@ async fn addresses(State(st): State<AppState>, c: Customer) -> AppResult<Json<Va
 }
 
 async fn add_address(State(st): State<AppState>, c: Customer, Json(a): Json<Address>) -> AppResult<Json<Value>> {
+    c.require_recent_auth()?;
     if a.country != "AU" {
         return Err(AppError::unprocessable("au_only", "We currently ship within Australia only"));
     }
@@ -408,6 +444,7 @@ async fn add_address(State(st): State<AppState>, c: Customer, Json(a): Json<Addr
 }
 
 async fn delete_address(State(st): State<AppState>, c: Customer, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    c.require_recent_auth()?;
     sqlx::query("DELETE FROM addresses WHERE id = $1 AND customer_id = $2").bind(id).bind(c.id).execute(&st.db).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -420,6 +457,7 @@ struct ReturnBody {
 }
 
 async fn request_return(State(st): State<AppState>, c: Customer, Json(b): Json<ReturnBody>) -> AppResult<Json<Value>> {
+    c.require_recent_auth()?;
     let days: i64 = crate::settings::get(&st.db, "store").await?.and_then(|v| v["returns_days"].as_i64()).unwrap_or(30);
     let ok: Option<(Uuid,)> = sqlx::query_as(&format!(
         "SELECT o.id FROM orders o WHERE o.id = $4 AND {}

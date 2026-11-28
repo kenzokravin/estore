@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { aud } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
@@ -16,7 +17,7 @@
 			.catch((e) => (err = e.message));
 	});
 
-	const label = (r: Row) => (r.kind === 'percent' ? `${r.value}% off` : r.kind === 'fixed' ? `$${(r.value / 100).toFixed(2)} off` : 'Free shipping');
+	const label = (r: Row) => (r.kind === 'percent' ? `${r.value}% off` : r.kind === 'fixed' ? `${aud(r.value)} off` : 'Free shipping');
 	const expired = (r: Row) => !!r.ends_at && new Date(r.ends_at) < new Date();
 </script>
 

@@ -91,5 +91,46 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("affiliate_defaults", json!({"buyer_discount_pct": 10, "commission_pct": 10, "cookie_days": 30, "hold_days": 30})),
         ("welcome_code", json!("WELCOME10")),
         ("finance", serde_json::to_value(Finance::default()).unwrap_or_default()),
+        ("sessions", serde_json::to_value(Sessions::default()).unwrap_or_default()),
     ]
+}
+
+/// Session policy (SECURITY.md S21). Stored under key `sessions`; read on every admin request, so
+/// cached in-process for 30 s (cleared when Settings are saved).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Sessions {
+    /// Rolling admin session length, days (1–90).
+    pub admin_session_days: i32,
+    /// Optional idle timeout, minutes (5–1440); `None` = off.
+    pub admin_idle_minutes: Option<i32>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self { admin_session_days: 30, admin_idle_minutes: None }
+    }
+}
+
+impl Sessions {
+    pub fn valid(&self) -> bool {
+        (1..=90).contains(&self.admin_session_days) && self.admin_idle_minutes.is_none_or(|m| (5..=1440).contains(&m))
+    }
+}
+
+static SESSIONS: std::sync::Mutex<Option<(std::time::Instant, Sessions)>> = std::sync::Mutex::new(None);
+
+pub async fn sessions(db: &PgPool) -> AppResult<Sessions> {
+    if let Some((at, s)) = *SESSIONS.lock().expect("sessions cache") {
+        if at.elapsed() < std::time::Duration::from_secs(30) {
+            return Ok(s);
+        }
+    }
+    let s: Sessions = get(db, "sessions").await?.and_then(|v| serde_json::from_value(v).ok()).filter(Sessions::valid).unwrap_or_default();
+    *SESSIONS.lock().expect("sessions cache") = Some((std::time::Instant::now(), s));
+    Ok(s)
+}
+
+pub fn clear_sessions_cache() {
+    *SESSIONS.lock().expect("sessions cache") = None;
 }

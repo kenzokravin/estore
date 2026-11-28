@@ -144,7 +144,7 @@ fn check_discount(d: &mut DiscountIn) -> AppResult<()> {
 }
 
 async fn list_discounts(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let rows: Vec<DiscountRow> = sqlx::query_as(&format!(
         "SELECT {DISCOUNT_COLS} FROM discount_codes WHERE ($1::text IS NULL OR code ILIKE $1) ORDER BY created_at DESC LIMIT $2 OFFSET $3"
     ))
@@ -159,13 +159,13 @@ async fn list_discounts(State(st): State<AppState>, a: AdminUser, Query(q): Quer
 }
 
 async fn get_discount(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(discount_out(snap(&mut c, "discount_codes", id).await?)))
 }
 
 async fn upsert_discount(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut d: DiscountIn) -> AppResult<Value> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     check_discount(&mut d)?;
     let mut tx = st.db.begin().await?;
     let before = match id {
@@ -223,7 +223,7 @@ async fn update_discount(
 }
 
 async fn delete_discount(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = snap(&mut tx, "discount_codes", id).await?;
     // Used codes are deactivated, not deleted, so redemptions stay traceable.
@@ -251,7 +251,7 @@ struct OrdersQ {
 }
 
 async fn list_orders(State(st): State<AppState>, a: AdminUser, Query(q): Query<OrdersQ>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let per = q.per_page.unwrap_or(50).clamp(1, 100);
     let page = q.page.unwrap_or(1).max(1);
     let term = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -298,7 +298,7 @@ async fn list_orders(State(st): State<AppState>, a: AdminUser, Query(q): Query<O
 }
 
 async fn get_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     let mut o = snap(&mut c, "orders", id).await?;
     let items: Vec<(Value,)> = sqlx::query_as("SELECT to_jsonb(i) FROM order_items i WHERE order_id = $1")
@@ -396,7 +396,7 @@ struct ShipBody {
 }
 
 async fn ship_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<ShipBody>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let tracking = b.tracking.trim();
     if tracking.is_empty() {
         return Err(AppError::bad("tracking_required", "Enter a tracking number"));
@@ -462,7 +462,7 @@ async fn ship_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uui
 }
 
 async fn cancel_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = snap(&mut tx, "orders", id).await?;
     if before["status"] != "invoiced" && before["status"] != "pending" {
@@ -551,19 +551,25 @@ async fn restock_lines(st: &AppState, order_id: Uuid, items: Option<Vec<RestockI
 }
 
 /// Refund from the order page: creates a refund request; executes immediately unless it needs
-/// owner approval (amount over the auto-approve limit or repeat refunder) and the caller isn't owner.
+/// superadmin approval (amount over the auto-approve limit or repeat refunder) and the caller isn't one.
 async fn refund_order(
     State(st): State<AppState>,
     a: AdminUser,
     Path(id): Path<Uuid>,
     body: Option<Json<OrderRefundBody>>,
 ) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let b = body.map(|b| b.0).unwrap_or_default();
     let lines = restock_lines(&st, id, b.restock_items).await?;
     let req = refunds::request(&st, id, b.amount, b.reason.as_deref(), b.restock, lines, None, &a.ctx()).await?;
-    if req.needs_approval && a.role != "owner" {
+    if req.needs_approval && !a.is_super() {
         return Ok(Json(json!({ "ok": true, "status": "pending", "refund_id": req.id, "needs_approval": true })));
+    }
+    if req.needs_approval {
+        // S21: over-threshold refunds need a fresh 2FA; without one the request stays pending for approval.
+        if a.require_step_up().is_err() {
+            return Ok(Json(json!({ "ok": true, "status": "pending", "refund_id": req.id, "needs_approval": true, "step_up_required": true })));
+        }
     }
     refunds::process(&st, req.id, &a.ctx()).await?;
     Ok(Json(json!({ "ok": true, "status": "processed", "refund_id": req.id })))
@@ -572,7 +578,7 @@ async fn refund_order(
 type OrderCsvRow = (i64, DateTime<Utc>, String, String, String, i64, i64, String, Option<String>, Option<String>, Option<String>);
 
 async fn orders_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<OrdersQ>) -> AppResult<Response> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
     let rows: Vec<OrderCsvRow> = sqlx::query_as(

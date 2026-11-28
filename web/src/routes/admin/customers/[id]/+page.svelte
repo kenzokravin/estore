@@ -4,6 +4,9 @@
 	import { page } from '$app/state';
 	import { load } from '$lib/admin/mock';
 	import { aud, date, dt } from '$lib/admin/fmt';
+	import { adm } from '$lib/admin/api';
+	import { isSuper } from '$lib/admin/roles';
+	import SessionList, { type Sess } from '$lib/admin/SessionList.svelte';
 
 	let { data } = $props();
 
@@ -30,6 +33,26 @@
 			.then((x) => (c = x))
 			.catch((e) => (err = e.message));
 	});
+	// S22: superadmins see and end this customer's sessions.
+	const sup = $derived(isSuper(data.me?.role));
+	let sess = $state<Sess[] | null>(null);
+	let sMsg = $state<string | null>(null);
+	async function loadSessions() {
+		sess = (await adm.get<{ items: Sess[] }>(`/customers/${page.params.id}/sessions`).catch(() => ({ items: [] }))).items;
+	}
+	$effect(() => {
+		if (sup && !data.demo) loadSessions();
+	});
+	async function signOut() {
+		if (!c || !confirm(`Sign ${c.email} out of every device?`)) return;
+		try {
+			const r = await adm.post<{ sessions: number }>(`/customers/${page.params.id}/sign-out`);
+			sMsg = `Signed out ${r.sessions} session${r.sessions === 1 ? '' : 's'}.`;
+			await loadSessions();
+		} catch (e) {
+			err = (e as Error).message;
+		}
+	}
 </script>
 
 <div class="a-page">
@@ -79,6 +102,14 @@
 					<h2>Newsletter</h2>
 					{#if c.newsletter}<p><span class="pill {c.newsletter.status}">{c.newsletter.status}</span> since {date(c.newsletter.since)}</p>{:else}<p class="muted">Not subscribed.</p>{/if}
 				</section>
+				{#if sup && sess}
+					<section class="a-card">
+						<h2>Sessions</h2>
+						<SessionList items={sess} />
+						{#if sMsg}<p class="notice ok" role="status">{sMsg}</p>{/if}
+						{#if sess.length}<div><button class="btn ghost a-btn" onclick={signOut}>Sign Out Everywhere</button></div>{/if}
+					</section>
+				{/if}
 				<section class="a-card">
 					<h2>Login History</h2>
 					<ul class="logins">

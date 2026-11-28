@@ -28,30 +28,22 @@
 	<div>
 		<h2 id="apply">Apply</h2>
 		<p class="lede">Already approved? <a href="/account">Sign in</a> to see your dashboard.</p>
+		<p class="lede">Add at least one social profile or website. Handles like <span class="nb">@reefjack</span> or full profile links both work.</p>
 	</div>
 	<SimpleForm
 		endpoint="/api/affiliates/apply"
 		submit="Submit Application"
 		success="Application received. We’ll be in touch within a few days."
+		validate={(v) => (['instagram', 'tiktok', 'youtube', 'facebook', 'x', 'website'].some((k) => v[k]?.trim()) ? null : 'Add at least one social profile or website.')}
 		fields={[
 			{ name: 'name', label: 'Name', required: true, autocomplete: 'name', half: true },
 			{ name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'email', half: true },
-			{
-				name: 'platform',
-				label: 'Main Platform',
-				type: 'select',
-				required: true,
-				half: true,
-				options: [
-					['instagram', 'Instagram'],
-					['youtube', 'YouTube'],
-					['tiktok', 'TikTok'],
-					['facebook', 'Facebook'],
-					['blog', 'Blog / Website'],
-					['other', 'Other']
-				]
-			},
-			{ name: 'handle', label: 'Handle / URL', required: true, half: true },
+			{ name: 'instagram', label: 'Instagram', placeholder: '@handle', half: true },
+			{ name: 'tiktok', label: 'TikTok', placeholder: '@handle', half: true },
+			{ name: 'youtube', label: 'YouTube', placeholder: '@channel', half: true },
+			{ name: 'facebook', label: 'Facebook', placeholder: 'Page name or link', half: true },
+			{ name: 'x', label: 'X', placeholder: '@handle', half: true },
+			{ name: 'website', label: 'Website / Blog', placeholder: 'yoursite.com.au', half: true },
 			{ name: 'audience', label: 'Audience Size', half: true },
 			{ name: 'code', label: 'Preferred Code', half: true },
 			{ name: 'message', label: 'Why Southstar?', type: 'textarea' }
@@ -85,6 +77,10 @@
 	.lede {
 		color: var(--grey-2);
 		margin-top: 12px;
+	}
+	.nb {
+		white-space: nowrap;
+		color: var(--ink);
 	}
 	.lede a {
 		color: var(--ink);

@@ -1,17 +1,22 @@
 // Browser-side admin calls. All under /api/admin, cookie `ss_admin`.
 import { goto } from '$app/navigation';
 import { call, ApiFail } from '$lib/client';
+import { requestStepUp } from './step-up.svelte';
 
 /**
- * SECURITY.md S5: admin sessions idle out after 30 min. The api answers unauthenticated
+ * SECURITY.md S5/S21: admin sessions roll (default 30 days) and can be ended by a superadmin. The api answers unauthenticated
  * /api/admin/* with 404 (to hide the surface), so on 401/404 we confirm via /me and, if the
  * session is gone, bounce to the login screen.
  */
 let redirecting = false;
-async function guard<T>(p: Promise<T>): Promise<T> {
+async function guard<T>(run: () => Promise<T>): Promise<T> {
 	try {
-		return await p;
+		return await run();
 	} catch (e) {
+		// S21: sensitive actions need a fresh 2FA code — prompt, then retry once.
+		if (e instanceof ApiFail && e.status === 403 && e.code === 'step_up_required' && typeof window !== 'undefined') {
+			if (await requestStepUp()) return run();
+		}
 		if (e instanceof ApiFail && e.status === 403 && e.code === 'totp_enrollment_required' && !redirecting) {
 			redirecting = true;
 			await goto('/admin/security/totp');
@@ -32,17 +37,17 @@ async function guard<T>(p: Promise<T>): Promise<T> {
 }
 
 export const adm = {
-	get: <T>(path: string) => guard(call<T>('GET', `/api/admin${path}`)),
-	post: <T>(path: string, body?: unknown) => guard(call<T>('POST', `/api/admin${path}`, body)),
-	put: <T>(path: string, body: unknown) => guard(call<T>('PUT', `/api/admin${path}`, body)),
-	del: <T>(path: string) => guard(call<T>('DELETE', `/api/admin${path}`))
+	get: <T>(path: string) => guard(() => call<T>('GET', `/api/admin${path}`)),
+	post: <T>(path: string, body?: unknown) => guard(() => call<T>('POST', `/api/admin${path}`, body)),
+	put: <T>(path: string, body: unknown) => guard(() => call<T>('PUT', `/api/admin${path}`, body)),
+	del: <T>(path: string) => guard(() => call<T>('DELETE', `/api/admin${path}`))
 };
 
 export async function upload(file: File): Promise<import('$lib/types').Image> {
 	const fd = new FormData();
 	fd.append('file', file);
 	const res = await fetch('/api/admin/uploads', { method: 'POST', body: fd, credentials: 'same-origin' });
-	if (res.status === 401 || res.status === 404) await guard(Promise.reject(new ApiFail(res.status, 'unauthorized', 'Session expired')));
+	if (res.status === 401 || res.status === 404) await guard(() => Promise.reject(new ApiFail(res.status, 'unauthorized', 'Session expired')));
 	if (!res.ok) throw new Error(`Upload failed (${res.status})`);
 	return res.json();
 }

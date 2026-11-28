@@ -464,11 +464,11 @@ const g = {
 	// ── Refunds ───────────────────────────────────────────────────
 	refund_threshold: {
 		label: 'Refund Approval Threshold',
-		definition: 'Refunds up to this amount (counting earlier refunds on the same order) can be approved by fulfilment staff. Anything larger needs the owner.'
+		definition: 'Refunds up to this amount (counting earlier refunds on the same order) can be approved by any admin. Anything larger needs a superadmin.'
 	},
 	refund_repeat: {
 		label: 'Repeat-Refund Flag',
-		definition: 'Customers who’ve had this many refunds or more need owner approval for any further refund, whatever the amount.'
+		definition: 'Customers who’ve had this many refunds or more need superadmin approval for any further refund, whatever the amount.'
 	},
 	restock: {
 		label: 'Restock',
@@ -485,14 +485,48 @@ const g = {
 		definition: 'Who receives this campaign: all confirmed subscribers, a group (customers, operators, affiliates) or an RFM segment.'
 	},
 	open_rate: {
-		label: 'Open Rate',
-		definition: 'The share of sent emails that were opened, tracked by a tiny image. Some email apps block or pre-load images, so treat it as a rough guide.',
-		formula: 'Opened ÷ sent'
+		label: 'Open Rate (Approx.)',
+		definition: 'The share of delivered emails whose tracking image loaded. Apple Mail Privacy Protection (and Gmail’s image proxy) load every image automatically, so this overstates real opens — often a lot. The “excl. proxy” figure leaves out opens that look automatic. Use click-through rate to judge campaigns.',
+		formula: 'Opened ÷ delivered'
 	},
 	click_rate: {
-		label: 'Click Rate',
-		definition: 'The share of sent emails where someone clicked at least one link.',
-		formula: 'Clicked ÷ sent'
+		label: 'Click-Through Rate',
+		definition: 'The share of delivered emails where a person clicked at least one link. The most reliable engagement number: link scanners (security gateways that open every link) and clicks within 2 seconds of sending are ignored.',
+		formula: 'Unique human clicks ÷ delivered'
+	},
+	ctor: {
+		label: 'Click-To-Open Rate',
+		definition: 'Of the people who opened, how many clicked — how well the content itself worked. Inflated opens (Apple Mail) pull this down.',
+		formula: 'Unique clicks ÷ opens'
+	},
+	bounce_rate: {
+		label: 'Bounce Rate',
+		definition: 'Emails that permanently failed (address doesn’t exist). Bounced addresses are suppressed automatically. Keep under 2% to protect sending reputation.',
+		formula: 'Bounced ÷ sent'
+	},
+	complaint_rate: {
+		label: 'Complaint Rate',
+		definition: 'People who marked a campaign as spam. They’re unsubscribed automatically. Above 0.1% risks the sending account.',
+		formula: 'Complaints ÷ delivered'
+	},
+	unsubscribe_rate: {
+		label: 'Unsubscribe Rate',
+		definition: 'Unsubscribes that came from campaigns sent in the period (the link in the email or the one-click header).',
+		formula: 'Unsubscribes ÷ delivered'
+	},
+	net_growth: {
+		label: 'Net Growth',
+		definition: 'New confirmed subscribers minus those who left (unsubscribed or bounced) in the period. Pending sign-ups don’t count until they confirm by email.',
+		formula: 'New confirmed − unsubscribed − bounced'
+	},
+	newsletter_revenue: {
+		label: 'Newsletter Revenue',
+		definition: 'Paid orders whose visit came from a newsletter link (tagged automatically). Per campaign it’s orders by a recipient within 7 days of clicking that campaign.'
+	},
+	welcome_redemption: {
+		label: 'Welcome Code Use',
+		definition: 'Of the people who confirmed in the period, how many have used their welcome discount code.',
+		formula: 'Redeemed ÷ confirmed sign-ups'
 	},
 	preheader: {
 		label: 'Preheader',
@@ -548,9 +582,121 @@ const g = {
 		label: 'Webhook',
 		definition: 'A message Stripe or Amazon SES sends us automatically when something happens (a payment, refund, dispute, email bounce). Each one is logged here and processed once.'
 	},
+	// ── Dashboard To-Do / admin users / data ──────────────────────
+	todo: {
+		label: 'To-Do',
+		definition: 'Things that need someone’s attention, worked out live from orders, stock, refunds, disputes and so on. An item disappears by itself once the problem is fixed. Done hides it until it gets worse (e.g. low stock becomes out of stock); Snooze hides it for a day or a week. Done and Snooze apply to the whole team.'
+	},
+	urgency: {
+		label: 'Urgency',
+		definition: 'Critical: money or a customer is at risk today (disputes, held orders, failed webhooks, a sale losing money). High: customers are waiting (refunds, unshipped orders, out of stock). Normal: needs doing this week. Low: housekeeping.'
+	},
+	role_superadmin: {
+		label: 'Superadmin',
+		definition: 'Can do everything, including finance, the Data section, the audit log, settings, webhooks, login history, admin users and approving refunds over the threshold. There must always be at least one active superadmin.'
+	},
+	role_admin: {
+		label: 'Admin',
+		definition: 'Runs the store day to day: catalogue, size charts, journal and pages, sales, discounts, newsletter, orders and returns (refunds up to the threshold), inventory and purchase orders, customers, affiliates and operators. No access to finance, data, audit, settings or admin users.'
+	},
+	invite: {
+		label: 'Invite Link',
+		definition: 'A one-time link emailed to the new admin. It expires after 48 hours; once they set a password they must set up two-factor authentication before they can do anything else.'
+	},
+	last_active: {
+		label: 'Last Active',
+		definition: 'The last time this admin did anything in the admin (any request on a live session), not just when they signed in.'
+	},
+	reset_2fa: {
+		label: 'Reset 2FA',
+		definition: 'Removes their authenticator and signs them out everywhere. Next time they sign in with their password they’ll be asked to scan a new QR code. Use when someone loses or replaces their phone.'
+	},
+	grain: {
+		label: 'Grain',
+		definition: 'How the chart groups time: by hour, day, week (Monday start) or month, all in Sydney time. Auto picks one that suits the period.'
+	},
+	compare_period: {
+		label: 'Compare',
+		definition: 'Draws a dashed line for an earlier period of the same length. Previous Period is the stretch just before; Last Year is the same dates twelve months earlier. The Δ figures compare totals.'
+	},
+	split_by: {
+		label: 'Split By',
+		definition: 'Breaks a metric into one line per channel, collection, product or customer type (retail, operator, agentic). The top five are shown, the rest grouped as Other. Profit metrics come from the ledger, which isn’t tagged by channel or product, so they can’t be split.'
+	},
+	revenue_gross: {
+		label: 'Gross Revenue',
+		definition: 'What customers paid for orders placed in the period, including GST and shipping, before refunds. Split by product or collection, it’s each item’s share of the order before discounts and shipping.',
+		formula: 'Σ order totals (AUD)'
+	},
+	new_customers: {
+		label: 'New Customers',
+		definition: 'People whose first ever paid order fell in the period.'
+	},
+	returning_customers: {
+		label: 'Returning Customers',
+		definition: 'People who ordered in the period and had already ordered before.'
+	},
+	refunds: {
+		label: 'Refunds',
+		definition: 'Refunds booked to the ledger in the period, ex GST.'
+	},
+	// ── affiliates ──
+	socials: {
+		label: 'Socials',
+		definition: 'The affiliate’s public profiles. Handles like @reefjack are turned into full links, and only the real platform sites are accepted (so a link can’t point somewhere unexpected). Follower counts are optional and self-reported.'
+	},
+	// ── product editor ──
+	option: {
+		label: 'Option',
+		definition: 'A choice the shopper makes, like Size or Colour. Every combination of option values becomes a variant with its own SKU, price and stock.'
+	},
+	price_override: {
+		label: 'Currency Price',
+		definition: 'A fixed price in another currency for this variant. Leave blank and the store converts the AUD price at today’s rate and rounds it to a tidy number.'
+	},
+	size_chart: {
+		label: 'Size Chart',
+		definition: 'The measurements table shown on the product page. Pick a shared chart (edit it once under Size Charts, every product using it updates) or give this product its own, which wins over the shared one.'
+	},
+	related_products: {
+		label: 'Related Products',
+		definition: 'Pinned picks for the “You May Also Like” row on this product, in this order (up to 12). Empty spots are filled automatically from what people buy together, then the same collection.'
+	},
+	featured: {
+		label: 'Featured',
+		definition: 'Shows the product in the featured spots on the home page and ranks it first in the default shop sort.'
+	},
+	product_status: {
+		label: 'Status',
+		definition: 'Draft: only visible here. Active: live on the store, in search and the agent catalogue. Archived: hidden everywhere but kept for order history.'
+	},
+	badges: {
+		label: 'Badges',
+		definition: 'Small labels on the product card, like NEW. SALE is added automatically when a sale or compare-at price applies.'
+	},
+	specs: {
+		label: 'Specs',
+		definition: 'Key–value facts (fabric, UPF, fit…). They show in the product details, are searchable, and are sent to AI shopping agents.'
+	},
+	subtitle: {
+		label: 'Subtitle',
+		definition: 'A short line under the product name on cards and the product page, e.g. “UPF 50+ hooded long sleeve”.'
+	},
+	collection: {
+		label: 'Collection',
+		definition: 'A curated group of products with its own page (e.g. /collections/fishing). A product can sit in several. Footer and menu links point at these.'
+	},
+	product_images: {
+		label: 'Images',
+		definition: 'The gallery, in order — the first is the card image, the second shows on hover. Uploads are resized and stripped of location data. Write alt text that describes the photo for screen readers and search.'
+	},
+	stock_level: {
+		label: 'Stock',
+		definition: 'Units on hand. Set an opening count for new variants here; after that, change stock from the adjust button (with a reason) so every movement is logged.'
+	},
 	session: {
 		label: 'Admin Session',
-		definition: 'How long you stay signed in. Sessions end after 30 minutes idle or 12 hours total.'
+		definition: 'How long you stay signed in: a rolling 30 days by default (a superadmin can change it in Settings, and add an idle timeout). Refunds over the threshold, payouts, user and role changes, settings and forced sign-outs ask for a fresh authenticator code if you haven’t entered one in 12 hours.'
 	}
 } satisfies Record<string, GlossaryEntry>;
 

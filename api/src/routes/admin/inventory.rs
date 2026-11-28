@@ -22,10 +22,7 @@ use crate::{
     stock::{self, Move},
 };
 
-/// Read: finance + fulfilment. Write stock: fulfilment. Suppliers/POs write: finance.
-const READ: &[&str] = &["finance", "fulfilment"];
-const STOCK_WRITE: &[&str] = &["fulfilment"];
-const PO_WRITE: &[&str] = &["finance"];
+// Both roles read and write inventory, suppliers and POs (PLAN 19a).
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -83,7 +80,7 @@ struct ListQ {
 }
 
 async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let like = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('%', "")));
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "{ROW_SQL} WHERE ($1::text IS NULL OR v.sku ILIKE $1 OR p.title ILIKE $1)
@@ -117,7 +114,7 @@ fn double_option<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option
 }
 
 async fn update_row(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<RowIn>) -> AppResult<Json<Value>> {
-    a.require(STOCK_WRITE)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = one_row(&mut tx, id).await?;
     if let Some(t) = b.threshold {
@@ -155,7 +152,7 @@ struct AdjustIn {
 }
 
 async fn adjust(State(st): State<AppState>, a: AdminUser, Json(b): Json<AdjustIn>) -> AppResult<Json<Value>> {
-    a.require(STOCK_WRITE)?;
+    a.require_admin()?;
     if !["adjust", "damage", "count"].contains(&b.reason.as_str()) {
         return Err(AppError::bad("invalid_reason", "Reason must be adjust, damage or count"));
     }
@@ -202,7 +199,7 @@ struct MovQ {
 }
 
 async fn movements(State(st): State<AppState>, a: AdminUser, Query(q): Query<MovQ>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let per = 50i64;
     let page = q.page.unwrap_or(1).max(1);
     let rows: Vec<(Value, i64)> = sqlx::query_as(
@@ -239,7 +236,7 @@ struct DeadQ {
 }
 
 async fn dead_stock(State(st): State<AppState>, a: AdminUser, Query(q): Query<DeadQ>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let days = q.days.unwrap_or(90).clamp(1, 3650) as i32;
     let rows: Vec<(Uuid, String, String, Value, i32, Option<DateTime<Utc>>, i64, i64)> = sqlx::query_as(
         "SELECT v.id, v.sku, p.title, v.options, v.stock, ls.last_sale,
@@ -296,13 +293,13 @@ async fn supplier_json(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
 }
 
 async fn list_suppliers(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as("SELECT to_jsonb(s) FROM suppliers s ORDER BY name").fetch_all(&st.db).await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
 }
 
 async fn get_supplier(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(supplier_json(&mut c, id).await?))
 }
@@ -316,7 +313,7 @@ fn check_supplier(s: &SupplierIn) -> AppResult<String> {
 }
 
 async fn create_supplier(State(st): State<AppState>, a: AdminUser, Json(s): Json<SupplierIn>) -> AppResult<Json<Value>> {
-    a.require(PO_WRITE)?;
+    a.require_admin()?;
     let cur = check_supplier(&s)?;
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as("INSERT INTO suppliers (name, contact, email, currency, lead_days) VALUES ($1,$2,$3,$4,$5) RETURNING id")
@@ -334,7 +331,7 @@ async fn create_supplier(State(st): State<AppState>, a: AdminUser, Json(s): Json
 }
 
 async fn update_supplier(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(s): Json<SupplierIn>) -> AppResult<Json<Value>> {
-    a.require(PO_WRITE)?;
+    a.require_admin()?;
     let cur = check_supplier(&s)?;
     let mut tx = st.db.begin().await?;
     let before = supplier_json(&mut tx, id).await?;
@@ -354,7 +351,7 @@ async fn update_supplier(State(st): State<AppState>, a: AdminUser, Path(id): Pat
 }
 
 async fn delete_supplier(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(PO_WRITE)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = supplier_json(&mut tx, id).await?;
     let (pos,): (i64,) = sqlx::query_as("SELECT count(*) FROM purchase_orders WHERE supplier_id = $1").bind(id).fetch_one(&mut *tx).await?;
@@ -462,7 +459,7 @@ async fn write_items(conn: &mut PgConnection, id: Uuid, p: &PoIn) -> AppResult<(
 }
 
 async fn list_pos(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(
         "SELECT jsonb_build_object('id', po.id, 'number', po.number, 'supplier_name', s.name, 'status', po.status,
                 'currency', po.currency, 'ordered_at', po.ordered_at, 'expected_at', po.expected_at,
@@ -475,13 +472,13 @@ async fn list_pos(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Va
 }
 
 async fn get_po(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(po_json(&mut c, id).await?))
 }
 
 async fn create_po(State(st): State<AppState>, a: AdminUser, Json(p): Json<PoIn>) -> AppResult<Json<Value>> {
-    a.require(PO_WRITE)?;
+    a.require_admin()?;
     let cur = check_po(&p)?;
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as(
@@ -506,7 +503,7 @@ async fn create_po(State(st): State<AppState>, a: AdminUser, Json(p): Json<PoIn>
 }
 
 async fn update_po(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(p): Json<PoIn>) -> AppResult<Json<Value>> {
-    a.require(PO_WRITE)?;
+    a.require_admin()?;
     let cur = check_po(&p)?;
     let mut tx = st.db.begin().await?;
     let before = po_json(&mut tx, id).await?;
@@ -535,7 +532,7 @@ async fn update_po(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid
 }
 
 async fn transition(st: &AppState, a: &AdminUser, id: Uuid, from: &[&str], to: &str, action: &str) -> AppResult<Value> {
-    a.require(PO_WRITE)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = po_json(&mut tx, id).await?;
     if !from.contains(&before["status"].as_str().unwrap_or_default()) {
@@ -579,7 +576,7 @@ struct ReceiveIn {
 
 /// Receive (partial or full): landed cost per unit → weighted average, stock movement, ledger (inventory ← bank).
 async fn receive_po(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<ReceiveIn>) -> AppResult<Json<Value>> {
-    a.require(&["finance", "fulfilment"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let (status, currency, fx_rate, freight, duty, other, number): (String, String, f64, i64, i64, i64, String) = sqlx::query_as(
         "SELECT status, currency, fx_to_aud, freight, duty, other_costs, number FROM purchase_orders WHERE id = $1 FOR UPDATE",

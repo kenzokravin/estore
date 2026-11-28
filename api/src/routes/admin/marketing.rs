@@ -1,4 +1,4 @@
-//! Admin: subscribers, campaigns (compose/test/send), analytics, settings, contact inbox, admin users.
+//! Admin: subscribers, campaigns (compose/test/send), analytics, settings, contact inbox.
 
 use axum::{
     extract::{Path, Query, State},
@@ -16,7 +16,7 @@ use super::{csv_cell, csv_response, ok, PageQ};
 use crate::{
     attribution,
     audit::{self, AuditCtx},
-    auth::{self, AdminUser},
+    auth::AdminUser,
     email::{self, Email},
     error::{AppError, AppResult},
     money::{self, Money},
@@ -40,14 +40,12 @@ pub fn router() -> Router<AppState> {
         .route("/settings", get(get_settings).put(put_settings))
         .route("/messages", get(list_messages))
         .route("/messages/{id}/handled", post(message_handled))
-        .route("/admins", get(list_admins).post(create_admin))
-        .route("/admins/{id}", axum::routing::put(update_admin).delete(delete_admin))
 }
 
 // ── subscribers ────────────────────────────────────────────────
 
 async fn list_subscribers(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let rows: Vec<(Value, i64)> = sqlx::query_as(
         "SELECT jsonb_build_object('id', id, 'email', email, 'status', status, 'source', source, 'confirmed_at', confirmed_at, 'created_at', created_at),
                 count(*) OVER ()
@@ -69,7 +67,7 @@ async fn list_subscribers(State(st): State<AppState>, a: AdminUser, Query(q): Qu
 }
 
 async fn subscribers_csv(State(st): State<AppState>, a: AdminUser) -> AppResult<Response> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let rows: Vec<(String, String, Option<String>, DateTime<Utc>)> =
         sqlx::query_as("SELECT email, status, source, created_at FROM subscribers ORDER BY created_at").fetch_all(&st.db).await?;
     let mut out = String::from("email,status,source,created_at\n");
@@ -82,7 +80,7 @@ async fn subscribers_csv(State(st): State<AppState>, a: AdminUser) -> AppResult<
 }
 
 async fn unsubscribe(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let row: Option<(String, String)> = sqlx::query_as(
         "UPDATE subscribers s SET status = 'unsubscribed', unsubscribed_at = now()
@@ -207,14 +205,28 @@ async fn snap(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
 }
 
 async fn list_campaigns(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(
-        "SELECT to_jsonb(c) - 'body_html' - 'blocks' || jsonb_build_object(
-            'sends', (SELECT count(*) FROM campaign_sends s WHERE s.campaign_id = c.id),
-            'opens', (SELECT CASE WHEN count(*) = 0 THEN NULL ELSE count(opened_at)::float / count(*) END FROM campaign_sends s WHERE s.campaign_id = c.id),
-            'clicks', (SELECT CASE WHEN count(*) = 0 THEN NULL ELSE count(clicked_at)::float / count(*) END FROM campaign_sends s WHERE s.campaign_id = c.id),
+        "SELECT to_jsonb(c) - 'body_html' - 'blocks' - 'links' || jsonb_build_object(
+            'sends', COALESCE(x.sent, 0), 'delivered', COALESCE(x.delivered, 0),
+            'opened', COALESCE(x.opened, 0), 'opened_human', COALESCE(x.opened_human, 0), 'unique_clicks', COALESCE(x.clicked, 0),
+            'unsubscribes', COALESCE(x.unsubs, 0), 'bounces', COALESCE(x.bounced, 0), 'revenue_aud', COALESCE(r.revenue, 0), 'orders', COALESCE(r.orders, 0),
+            'opens', CASE WHEN COALESCE(x.delivered, 0) = 0 THEN NULL ELSE x.opened::float / x.delivered END,
+            'clicks', CASE WHEN COALESCE(x.delivered, 0) = 0 THEN NULL ELSE x.clicked::float / x.delivered END,
             'send_at', c.scheduled_at)
-         FROM campaigns c ORDER BY created_at DESC",
+         FROM campaigns c
+         LEFT JOIN LATERAL (SELECT count(*) AS sent, count(*) FILTER (WHERE bounced_at IS NULL) AS delivered,
+                                   count(opened_at) AS opened, count(opened_at) FILTER (WHERE open_proxy IS NOT TRUE) AS opened_human,
+                                   count(clicked_at) AS clicked, count(unsubscribed_at) AS unsubs, count(bounced_at) AS bounced
+                            FROM campaign_sends s WHERE s.campaign_id = c.id) x ON true
+         -- Revenue: orders by a recipient within 7 days of their first human click on this campaign.
+         LEFT JOIN LATERAL (SELECT count(DISTINCT o.id) AS orders, COALESCE(sum(o.total_aud), 0)::bigint AS revenue
+                            FROM campaign_sends s JOIN subscribers sb ON sb.id = s.subscriber_id
+                            JOIN orders o ON lower(o.email) = lower(sb.email) AND o.created_at >= s.clicked_at
+                             AND o.created_at < s.clicked_at + interval '7 days'
+                             AND o.status IN ('paid','invoiced','shipped','delivered','partially_refunded')
+                            WHERE s.campaign_id = c.id AND s.clicked_at IS NOT NULL) r ON true
+         ORDER BY c.created_at DESC",
     )
     .fetch_all(&st.db)
     .await?;
@@ -222,7 +234,7 @@ async fn list_campaigns(State(st): State<AppState>, a: AdminUser) -> AppResult<J
 }
 
 async fn get_campaign(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(snap(&mut c, id).await?))
 }
@@ -232,7 +244,7 @@ fn campaign_slug(subject: &str) -> String {
 }
 
 async fn upsert_campaign(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: CampaignIn) -> AppResult<Value> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let seg_ok = ["all", "customers", "operators", "affiliates"].contains(&c.segment.as_str())
         || c.segment.strip_prefix("rfm:").is_some_and(|s| super::SEGMENTS.contains(&s));
     if c.subject.trim().is_empty() || !seg_ok {
@@ -285,7 +297,7 @@ async fn update_campaign(State(st): State<AppState>, a: AdminUser, Path(id): Pat
 }
 
 async fn delete_campaign(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = snap(&mut tx, id).await?;
     if before["status"] == "sending" || before["status"] == "sent" {
@@ -317,7 +329,7 @@ fn wrap(st: &AppState, subject: &str, pre: Option<&str>, body: &str, unsub: &str
 }
 
 async fn preview_campaign(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<axum::response::Html<String>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let (subject, pre, body, _) = campaign_html(&st, id).await?;
     Ok(axum::response::Html(wrap(&st, &subject, pre.as_deref(), &body, "#")))
 }
@@ -330,7 +342,7 @@ struct TestBody {
 }
 
 async fn test_campaign(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<TestBody>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let (subject, pre, body, _) = campaign_html(&st, id).await?;
     let to = b.to.unwrap_or_else(|| a.email.clone());
     let html = wrap(&st, &subject, pre.as_deref(), &body, "#");
@@ -356,7 +368,7 @@ async fn send_campaign(
     Path(id): Path<Uuid>,
     body: Option<Json<SendBody>>,
 ) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let send_at = body.and_then(|b| b.0.send_at).filter(|t| *t > Utc::now());
     let mut tx = st.db.begin().await?;
     if let Some(at) = send_at {
@@ -414,18 +426,26 @@ pub async fn deliver(st: &AppState, id: Uuid) -> AppResult<()> {
     .fetch_all(&st.db)
     .await?;
     let n = subs.len();
+    // FINANCE 60: freeze the campaign's links (clicks may only redirect to these), then send each
+    // recipient a body with signed per-send click/open URLs and an attributed unsubscribe link.
+    let links = crate::routes::email_track::extract_links(&body);
+    sqlx::query("UPDATE campaigns SET links = $2 WHERE id = $1").bind(id).bind(&links).execute(&st.db).await?;
     for (sid, to, token) in subs {
-        let unsub = format!("{}/api/unsubscribe?token={token}", st.cfg.site_url);
-        let html = wrap(st, &subject, pre.as_deref(), &body, &unsub);
-        match st.mailer.send(Email { to: &to, subject: &subject, html: &html, text: &subject, unsubscribe: Some(&unsub) }).await {
-            Ok(()) => {
-                sqlx::query("INSERT INTO campaign_sends (campaign_id, subscriber_id) VALUES ($1,$2) ON CONFLICT DO NOTHING")
-                    .bind(id)
-                    .bind(sid)
-                    .execute(&st.db)
-                    .await?;
-            }
-            Err(e) => tracing::warn!(error = %e, to, "campaign send failed"),
+        let send: Option<(Uuid,)> = sqlx::query_as(
+            "INSERT INTO campaign_sends (campaign_id, subscriber_id) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id",
+        )
+        .bind(id)
+        .bind(sid)
+        .fetch_optional(&st.db)
+        .await?;
+        let Some((send_id,)) = send else { continue };
+        let tk = crate::routes::email_track::sign(&st.cfg.secret, send_id);
+        let unsub = format!("{}/api/unsubscribe?token={token}&s={tk}", st.cfg.site_url);
+        let tracked = crate::routes::email_track::rewrite(&body, &links, &st.cfg.site_url, &tk);
+        let html = wrap(st, &subject, pre.as_deref(), &tracked, &unsub);
+        if let Err(e) = st.mailer.send(Email { to: &to, subject: &subject, html: &html, text: &subject, unsubscribe: Some(&unsub) }).await {
+            tracing::warn!(error = %e, to, "campaign send failed");
+            sqlx::query("DELETE FROM campaign_sends WHERE id = $1").bind(send_id).execute(&st.db).await?;
         }
         // SES default send rate is 14/s; stay under it.
         tokio::time::sleep(std::time::Duration::from_millis(80)).await;
@@ -492,7 +512,7 @@ async fn report_tx(st: &AppState) -> AppResult<sqlx::Transaction<'static, sqlx::
 }
 
 async fn analytics(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let (from, to) = q.bounds();
     let mut tx = report_tx(&st).await?;
     let rows = channel_rows(&mut tx, from, to).await?;
@@ -540,7 +560,7 @@ async fn analytics(State(st): State<AppState>, a: AdminUser, Query(q): Query<Ran
 }
 
 async fn analytics_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Response> {
-    a.require(&["editor"])?;
+    a.require_admin()?;
     let (from, to) = q.bounds();
     let mut tx = report_tx(&st).await?;
     let rows = channel_rows(&mut tx, from, to).await?;
@@ -571,19 +591,45 @@ async fn settings_out(st: &AppState) -> AppResult<Value> {
     for k in settings::FINANCE_KEYS {
         v[k] = fin[k].clone();
     }
+    let ses = settings::sessions(&st.db).await?;
+    v["admin_session_days"] = json!(ses.admin_session_days);
+    v["admin_idle_minutes"] = json!(ses.admin_idle_minutes);
     v["affiliate_default_discount"] = v["affiliate_defaults"]["buyer_discount_pct"].clone();
     v["affiliate_default_commission"] = v["affiliate_defaults"]["commission_pct"].clone();
     Ok(v)
 }
 
 async fn get_settings(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&[])?; // owner only (phase-2 roles)
+    a.require_super()?;
     Ok(Json(settings_out(&st).await?))
 }
 
 async fn put_settings(State(st): State<AppState>, a: AdminUser, Json(mut body): Json<Map<String, Value>>) -> AppResult<Json<Value>> {
-    a.require(&[])?; // owner
-    let allowed = ["socials", "abn", "shipping", "store", "affiliate_defaults", "welcome_code", "finance"];
+    a.require_super()?;
+    a.require_step_up()?;
+    let allowed = ["socials", "abn", "shipping", "store", "affiliate_defaults", "welcome_code", "finance", "sessions"];
+    // S21 session policy: flattened UI fields or the stored object.
+    let sd = body.remove("admin_session_days");
+    let si = body.remove("admin_idle_minutes");
+    if sd.is_some() || si.is_some() || body.contains_key("sessions") {
+        let mut cur = serde_json::to_value(settings::sessions(&st.db).await?).unwrap_or_default();
+        if let Some(Value::Object(o)) = body.get("sessions") {
+            for (k, v) in o {
+                cur[k] = v.clone();
+            }
+        }
+        if let Some(v) = sd {
+            cur["admin_session_days"] = v;
+        }
+        if let Some(v) = si {
+            cur["admin_idle_minutes"] = if v.as_i64() == Some(0) { Value::Null } else { v };
+        }
+        let parsed: settings::Sessions = serde_json::from_value(cur)
+            .ok()
+            .filter(settings::Sessions::valid)
+            .ok_or_else(|| AppError::bad("invalid_sessions", "Session length is 1–90 days; idle timeout 5–1440 minutes or off"))?;
+        body.insert("sessions".into(), json!(parsed));
+    }
     // Admin UI's flattened fields → stored shapes.
     if let Some(sh) = body.get("shipping").cloned() {
         let pick = |a: &str, b: &str| sh.get(a).or_else(|| sh.get(b)).and_then(Value::as_i64);
@@ -656,13 +702,14 @@ async fn put_settings(State(st): State<AppState>, a: AdminUser, Json(mut body): 
         audit::record(&mut tx, &a.ctx(), "settings.update", "setting", Some(k.clone()), before.map(|b| b.0), Some(v.clone())).await?;
     }
     tx.commit().await?;
+    settings::clear_sessions_cache();
     Ok(Json(settings_out(&st).await?))
 }
 
 // ── contact inbox ──────────────────────────────────────────────
 
 async fn list_messages(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(
         "SELECT to_jsonb(m) FROM contact_messages m ORDER BY handled, created_at DESC LIMIT $1 OFFSET $2",
     )
@@ -674,99 +721,10 @@ async fn list_messages(State(st): State<AppState>, a: AdminUser, Query(q): Query
 }
 
 async fn message_handled(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     sqlx::query("UPDATE contact_messages SET handled = true WHERE id = $1").bind(id).execute(&mut *tx).await?;
     audit::record(&mut tx, &a.ctx(), "message.handled", "contact_message", Some(id.to_string()), None, Some(json!({"handled": true}))).await?;
-    tx.commit().await?;
-    Ok(ok())
-}
-
-// ── admin users (owner) ────────────────────────────────────────
-
-async fn list_admins(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&[])?;
-    let rows: Vec<(Value,)> = sqlx::query_as(
-        "SELECT jsonb_build_object('id', id, 'email', email, 'role', role, 'totp', totp_secret IS NOT NULL, 'created_at', created_at) FROM admins ORDER BY created_at",
-    )
-    .fetch_all(&st.db)
-    .await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AdminIn {
-    email: Option<String>,
-    password: Option<String>,
-    role: String,
-}
-
-fn valid_role(r: &str) -> AppResult<()> {
-    if ["owner", "finance", "editor", "fulfilment"].contains(&r) {
-        Ok(())
-    } else {
-        Err(AppError::bad("invalid_role", "Role must be owner, finance, editor or fulfilment"))
-    }
-}
-
-async fn create_admin(State(st): State<AppState>, a: AdminUser, Json(b): Json<AdminIn>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
-    valid_role(&b.role)?;
-    let email = b.email.unwrap_or_default().trim().to_ascii_lowercase();
-    let pw = b.password.unwrap_or_default();
-    if !crate::routes::subscribe::valid_email(&email) || pw.len() < 12 {
-        return Err(AppError::bad("invalid_admin", "Valid email and a 12+ character password required"));
-    }
-    let hash = auth::hash_password(&pw)?;
-    let mut tx = st.db.begin().await?;
-    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO admins (email, password_hash, role) VALUES ($1,$2,$3) RETURNING id")
-        .bind(&email)
-        .bind(&hash)
-        .bind(&b.role)
-        .fetch_one(&mut *tx)
-        .await?;
-    audit::record(&mut tx, &a.ctx(), "admin.create", "admin", Some(id.to_string()), None, Some(json!({"email": email, "role": b.role}))).await?;
-    tx.commit().await?;
-    Ok(Json(json!({ "id": id })))
-}
-
-async fn update_admin(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<AdminIn>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
-    valid_role(&b.role)?;
-    if id == a.id && b.role != "owner" {
-        return Err(AppError::unprocessable("self_demote", "You can't remove your own owner role"));
-    }
-    let mut tx = st.db.begin().await?;
-    let (prev,): (String,) = sqlx::query_as("SELECT role FROM admins WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound)?;
-    sqlx::query("UPDATE admins SET role = $2 WHERE id = $1").bind(id).bind(&b.role).execute(&mut *tx).await?;
-    if prev != b.role {
-        sqlx::query("DELETE FROM admin_sessions WHERE admin_id = $1").bind(id).execute(&mut *tx).await?;
-    }
-    if let Some(pw) = b.password.filter(|p| !p.is_empty()) {
-        if pw.len() < 12 {
-            return Err(AppError::bad("weak_password", "Use 12+ characters"));
-        }
-        sqlx::query("UPDATE admins SET password_hash = $2 WHERE id = $1").bind(id).bind(auth::hash_password(&pw)?).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM admin_sessions WHERE admin_id = $1").bind(id).execute(&mut *tx).await?;
-    }
-    audit::record(&mut tx, &a.ctx(), "admin.update", "admin", Some(id.to_string()), Some(json!({"role": prev})), Some(json!({"role": b.role}))).await?;
-    tx.commit().await?;
-    Ok(ok())
-}
-
-async fn delete_admin(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
-    if id == a.id {
-        return Err(AppError::unprocessable("self_delete", "You can't delete yourself"));
-    }
-    let mut tx = st.db.begin().await?;
-    let (email, role): (String, String) = sqlx::query_as("DELETE FROM admins WHERE id = $1 RETURNING email, role")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    audit::record(&mut tx, &a.ctx(), "admin.delete", "admin", Some(id.to_string()), Some(json!({"email": email, "role": role})), None).await?;
     tx.commit().await?;
     Ok(ok())
 }

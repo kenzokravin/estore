@@ -21,6 +21,7 @@ mod routes;
 mod seed;
 mod settings;
 mod sigv4;
+mod socials;
 mod state;
 mod stock;
 mod stripe;
@@ -98,11 +99,11 @@ async fn serve(cfg: Config, db: sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `southstar-api create-admin <email> [owner|finance|editor|fulfilment]` — password from `ADMIN_PASSWORD` or prompt.
+/// `southstar-api create-admin <email> [superadmin|admin]` — password from `ADMIN_PASSWORD` or prompt.
 async fn create_admin(db: &sqlx::PgPool, email: Option<&String>, role: Option<&String>) -> anyhow::Result<()> {
     let email = email.ok_or_else(|| anyhow::anyhow!("usage: create-admin <email> [role]"))?.trim().to_ascii_lowercase();
-    let role = role.map(String::as_str).unwrap_or("owner");
-    anyhow::ensure!(["owner", "finance", "editor", "fulfilment"].contains(&role), "role must be owner, finance, editor or fulfilment");
+    let role = role.map(String::as_str).unwrap_or(auth::SUPERADMIN);
+    anyhow::ensure!(auth::ROLES.contains(&role), "role must be superadmin or admin");
     let pw = match std::env::var("ADMIN_PASSWORD") {
         Ok(p) if !p.is_empty() => p,
         _ => {
@@ -116,8 +117,9 @@ async fn create_admin(db: &sqlx::PgPool, email: Option<&String>, role: Option<&S
     let hash = auth::hash_password(&pw)?;
     let mut tx = db.begin().await?;
     let (id,): (uuid::Uuid,) = sqlx::query_as(
-        "INSERT INTO admins (email, password_hash, role) VALUES ($1,$2,$3)
-         ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role RETURNING id",
+        "INSERT INTO admins (email, password_hash, role, status) VALUES ($1,$2,$3,'active')
+         ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role, status = 'active',
+           deactivated_at = NULL RETURNING id",
     )
     .bind(&email)
     .bind(&hash)
@@ -125,6 +127,8 @@ async fn create_admin(db: &sqlx::PgPool, email: Option<&String>, role: Option<&S
     .fetch_one(&mut *tx)
     .await?;
     let ctx = AuditCtx { actor_type: "system", actor_id: None, actor_email: Some("cli".into()), ip: None, user_agent: Some("create-admin".into()) };
+    // S21: a (re)set password ends every existing session for that account.
+    auth::revoke_admin(&mut tx, id).await?;
     audit::record(&mut tx, &ctx, "admin.create", "admin", Some(id.to_string()), None, Some(json!({"email": email, "role": role}))).await?;
     tx.commit().await?;
     println!("admin {email} ({role}) ready");

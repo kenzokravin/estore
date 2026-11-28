@@ -1,69 +1,112 @@
-export type Role = 'owner' | 'finance' | 'editor' | 'fulfilment';
+// PLAN 19a: exactly two admin roles. Superadmin sees everything; admin runs the store day to day.
+import type { IconName } from './icons';
 
-/** Section → roles that can see it. Write access is narrower; see canWrite. */
-export const NAV: { group: string; items: { href: string; label: string; roles: Role[] }[] }[] = [
-	{ group: '', items: [{ href: '/admin', label: 'Dashboard', roles: ['owner', 'finance', 'editor', 'fulfilment'] }] },
+export type Role = 'superadmin' | 'admin';
+export const ROLES: Role[] = ['superadmin', 'admin'];
+export const ROLE_LABEL: Record<Role, string> = { superadmin: 'Superadmin', admin: 'Admin' };
+
+export type NavItem = { href: string; label: string; icon: IconName; superOnly?: boolean; badge?: 'todo' };
+export type NavGroup = { id: string; label: string; icon: IconName; items: NavItem[] };
+
+export const NAV: NavGroup[] = [
 	{
-		group: 'Sell',
+		id: 'overview',
+		label: 'Overview',
+		icon: 'grid',
 		items: [
-			{ href: '/admin/orders', label: 'Orders', roles: ['owner', 'fulfilment'] },
-			{ href: '/admin/returns', label: 'Returns', roles: ['owner', 'fulfilment'] },
-			{ href: '/admin/sales', label: 'Sales', roles: ['owner', 'editor'] },
-			{ href: '/admin/discounts', label: 'Discount Codes', roles: ['owner', 'editor'] },
-			{ href: '/admin/customers', label: 'Customers', roles: ['owner', 'finance'] }
+			{ href: '/admin', label: 'Dashboard', icon: 'home', badge: 'todo' },
+			{ href: '/admin/data', label: 'Data', icon: 'chart', superOnly: true }
 		]
 	},
 	{
-		group: 'Catalogue',
+		id: 'catalogue',
+		label: 'Catalogue',
+		icon: 'tag',
 		items: [
-			{ href: '/admin/products', label: 'Products', roles: ['owner', 'editor'] },
-			{ href: '/admin/collections', label: 'Collections', roles: ['owner', 'editor'] },
-			{ href: '/admin/size-charts', label: 'Size Charts', roles: ['owner', 'editor'] },
-			{ href: '/admin/inventory', label: 'Inventory', roles: ['owner', 'finance', 'fulfilment'] }
+			{ href: '/admin/products', label: 'Products', icon: 'shirt' },
+			{ href: '/admin/collections', label: 'Collections', icon: 'stack' },
+			{ href: '/admin/size-charts', label: 'Size Charts', icon: 'ruler' },
+			{ href: '/admin/inventory', label: 'Inventory', icon: 'box' }
 		]
 	},
 	{
-		group: 'Content',
+		id: 'marketing',
+		label: 'Sales & Marketing',
+		icon: 'megaphone',
 		items: [
-			{ href: '/admin/journal', label: 'Journal', roles: ['owner', 'editor'] },
-			{ href: '/admin/pages', label: 'Pages', roles: ['owner', 'editor'] },
-			{ href: '/admin/newsletter', label: 'Newsletter', roles: ['owner', 'editor'] },
-			{ href: '/admin/subscribers', label: 'Subscribers', roles: ['owner', 'editor'] }
+			{ href: '/admin/sales', label: 'Sales', icon: 'percent' },
+			{ href: '/admin/discounts', label: 'Discounts', icon: 'ticket' },
+			{ href: '/admin/newsletter', label: 'Newsletter', icon: 'mail' },
+			{ href: '/admin/subscribers', label: 'Subscribers', icon: 'users' },
+			{ href: '/admin/journal', label: 'Journal', icon: 'pen' },
+			{ href: '/admin/pages', label: 'Pages', icon: 'doc' }
 		]
 	},
 	{
-		group: 'Partners',
+		id: 'orders',
+		label: 'Orders',
+		icon: 'cart',
 		items: [
-			{ href: '/admin/affiliates', label: 'Affiliates', roles: ['owner'] },
-			{ href: '/admin/operators', label: 'Operators', roles: ['owner'] }
+			{ href: '/admin/orders', label: 'Orders', icon: 'cart' },
+			{ href: '/admin/returns', label: 'Returns', icon: 'return' },
+			{ href: '/admin/customers', label: 'Customers', icon: 'user' }
 		]
 	},
-	{ group: 'Money', items: [{ href: '/admin/finance', label: 'Finance', roles: ['owner', 'finance'] }] },
 	{
-		group: 'System',
+		id: 'partners',
+		label: 'Partners',
+		icon: 'handshake',
 		items: [
-			{ href: '/admin/settings', label: 'Settings', roles: ['owner'] },
-			{ href: '/admin/audit', label: 'Audit Log', roles: ['owner'] },
-			{ href: '/admin/logins', label: 'Login History', roles: ['owner'] },
-			{ href: '/admin/webhooks', label: 'Webhooks', roles: ['owner'] }
+			{ href: '/admin/affiliates', label: 'Affiliates', icon: 'link' },
+			{ href: '/admin/operators', label: 'Operators', icon: 'anchor' }
+		]
+	},
+	{
+		id: 'finance',
+		label: 'Finance',
+		icon: 'coins',
+		items: [{ href: '/admin/finance', label: 'Finance', icon: 'coins', superOnly: true }]
+	},
+	{
+		id: 'system',
+		label: 'System',
+		icon: 'gear',
+		items: [
+			{ href: '/admin/users', label: 'Users', icon: 'key', superOnly: true },
+			{ href: '/admin/audit', label: 'Audit Log', icon: 'list', superOnly: true },
+			{ href: '/admin/webhooks', label: 'Webhooks', icon: 'bolt', superOnly: true },
+			{ href: '/admin/logins', label: 'Logins', icon: 'login', superOnly: true },
+			{ href: '/admin/sessions', label: 'Sessions', icon: 'monitor', superOnly: true },
+			{ href: '/admin/settings', label: 'Settings', icon: 'gear', superOnly: true },
+			{ href: '/admin/security', label: 'Security', icon: 'shield' }
 		]
 	}
 ];
 
-export function canSee(role: Role | undefined, path: string): boolean {
-	if (!role) return false;
-	if (role === 'owner') return true;
-	const all = NAV.flatMap((g) => g.items);
-	const hit = all.filter((i) => i.href !== '/admin' && (path === i.href || path.startsWith(i.href + '/'))).sort((a, b) => b.href.length - a.href.length)[0];
-	return hit ? hit.roles.includes(role) : path === '/admin';
+export const isSuper = (role: Role | undefined) => role === 'superadmin';
+
+/** Nav filtered for a role (groups with nothing left are dropped). */
+export function navFor(role: Role | undefined): NavGroup[] {
+	if (!role) return [];
+	return NAV.map((g) => ({ ...g, items: g.items.filter((i) => !i.superOnly || isSuper(role)) })).filter((g) => g.items.length);
 }
 
-/** Finance has read-only access to inventory + customers. */
+/** Longest nav href that owns `path` ('/admin' only matches itself). */
+export function owner(path: string): NavItem | undefined {
+	return NAV.flatMap((g) => g.items)
+		.filter((i) => (i.href === '/admin' ? path === '/admin' : path === i.href || path.startsWith(i.href + '/')))
+		.sort((a, b) => b.href.length - a.href.length)[0];
+}
+
+export function canSee(role: Role | undefined, path: string): boolean {
+	if (!role) return false;
+	if (isSuper(role)) return true;
+	const hit = owner(path);
+	return hit ? !hit.superOnly : true;
+}
+
+/** Write access per section. Finance is superadmin-only; admins write everything else they can see. */
 export function canWrite(role: Role | undefined, section: 'inventory' | 'customers' | 'finance' | 'sales'): boolean {
 	if (!role) return false;
-	if (role === 'owner') return true;
-	if (section === 'inventory') return role === 'fulfilment';
-	if (section === 'finance') return role === 'finance';
-	if (section === 'sales') return role === 'editor';
-	return false;
+	return isSuper(role) || section !== 'finance';
 }

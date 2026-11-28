@@ -35,7 +35,7 @@ struct WebhookQ {
 }
 
 async fn webhooks(State(st): State<AppState>, a: AdminUser, Query(q): Query<WebhookQ>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_super()?;
     let per = 50;
     let page = q.page.unwrap_or(1).max(1);
     let rows: Vec<(Value, i64)> = sqlx::query_as(
@@ -56,7 +56,7 @@ async fn webhooks(State(st): State<AppState>, a: AdminUser, Query(q): Query<Webh
 }
 
 async fn retry(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_super()?;
     let (event_id, payload): (String, Option<Value>) = sqlx::query_as("SELECT event_id, payload FROM webhook_events WHERE id = $1")
         .bind(id)
         .fetch_optional(&st.db)
@@ -85,7 +85,7 @@ struct LoginQ {
 }
 
 async fn logins(State(st): State<AppState>, a: AdminUser, Query(q): Query<LoginQ>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_super()?;
     let per = 50;
     let page = q.page.unwrap_or(1).max(1);
     let like = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('%', "")));

@@ -45,11 +45,11 @@ struct StatusQ {
     status: Option<String>,
 }
 
-// ── affiliates (owner) ─────────────────────────────────────────
+// ── affiliates (admin; payouts superadmin) ─────────────────────────────────────────
 
 const AFF_SQL: &str = "
     SELECT jsonb_build_object('id', f.id, 'name', f.name, 'email', f.email, 'code', f.code, 'status', f.status,
-        'platform', f.socials->>'platform', 'handle', f.socials->>'handle',
+        'socials', f.socials, 'application', f.application, 'created_at', f.created_at, 'customer_id', f.customer_id,
         'discount_pct', f.buyer_discount_pct, 'commission_pct', f.commission_pct, 'clicks', f.clicks,
         'orders', COALESCE(s.orders, 0), 'revenue_aud', COALESCE(s.revenue, 0),
         'pending_aud', COALESCE(s.held, 0), 'payable_aud', COALESCE(s.payable, 0), 'paid_aud', COALESCE(s.paid, 0))
@@ -68,11 +68,11 @@ const FREE_MAIL: &[&str] = &[
     "aol.com", "fastmail.com", "tpg.com.au", "iinet.net.au",
 ];
 
-/// S3 fraud report (owner): affiliates with a refund rate > 30 % (≥ 5 orders), referred orders from the
+/// S3 fraud report: affiliates with a refund rate > 30 % (≥ 5 orders), referred orders from the
 /// affiliate's own network (/24 IPv4, /48 IPv6 — affiliate IPs = application IP + their customer
 /// sign-ins) or own (non-webmail) email domain, and blocked self-referral attempts.
 async fn affiliate_flags(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
     let rows: Vec<(Uuid, String, String, String, String, i64, i64, i64, i64, i64)> = sqlx::query_as(
@@ -125,7 +125,7 @@ async fn affiliate_flags(State(st): State<AppState>, a: AdminUser) -> AppResult<
 }
 
 async fn list_affiliates(State(st): State<AppState>, a: AdminUser, Query(q): Query<StatusQ>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(&format!(
         "{AFF_SQL} WHERE ($1::text IS NULL OR f.status = $1) ORDER BY (f.status = 'pending') DESC, f.created_at DESC"
     ))
@@ -141,7 +141,7 @@ async fn aff_json(conn: &mut sqlx::PgConnection, id: Uuid) -> AppResult<Value> {
 }
 
 async fn get_affiliate(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(aff_json(&mut c, id).await?))
 }
@@ -153,10 +153,12 @@ struct AffUpdate {
     discount_pct: Option<i32>,
     commission_pct: Option<i32>,
     code: Option<String>,
+    /// FINANCE 30: normalised + host-allowlisted (`socials::normalize`).
+    socials: Option<Value>,
 }
 
 async fn update_affiliate(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<AffUpdate>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     if b.status.as_deref().is_some_and(|s| !["pending", "approved", "rejected", "suspended"].contains(&s))
         || b.discount_pct.is_some_and(|p| !(0..=100).contains(&p))
         || b.commission_pct.is_some_and(|p| !(0..=100).contains(&p))
@@ -167,18 +169,20 @@ async fn update_affiliate(State(st): State<AppState>, a: AdminUser, Path(id): Pa
     if code.as_deref().is_some_and(|c| c.len() < 3 || !c.chars().all(|ch| ch.is_ascii_alphanumeric())) {
         return Err(AppError::bad("invalid_code", "Codes are 3+ letters or numbers"));
     }
+    let socials = b.socials.as_ref().map(crate::socials::normalize).transpose()?;
     let mut tx = st.db.begin().await?;
     let before = aff_json(&mut tx, id).await?;
     let old_code = before["code"].as_str().unwrap_or_default().to_string();
     sqlx::query(
         "UPDATE affiliates SET status = COALESCE($2, status), buyer_discount_pct = COALESCE($3, buyer_discount_pct),
-           commission_pct = COALESCE($4, commission_pct), code = COALESCE($5, code) WHERE id = $1",
+           commission_pct = COALESCE($4, commission_pct), code = COALESCE($5, code), socials = COALESCE($6, socials) WHERE id = $1",
     )
     .bind(id)
     .bind(&b.status)
     .bind(b.discount_pct)
     .bind(b.commission_pct)
     .bind(&code)
+    .bind(&socials)
     .execute(&mut *tx)
     .await?;
     let after = aff_json(&mut tx, id).await?;
@@ -211,7 +215,7 @@ async fn update_affiliate(State(st): State<AppState>, a: AdminUser, Path(id): Pa
 }
 
 async fn commissions(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let rows: Vec<(i64, DateTime<Utc>, i64, String)> = sqlx::query_as(
         "SELECT o.number, c.created_at, c.amount, c.status FROM affiliate_commissions c JOIN orders o ON o.id = c.order_id
          WHERE c.affiliate_id = $1 ORDER BY c.created_at DESC LIMIT 500",
@@ -245,7 +249,7 @@ fn period_end(period: Option<&str>) -> AppResult<(String, DateTime<Utc>)> {
 }
 
 async fn payouts_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<PeriodQ>) -> AppResult<Response> {
-    a.require(&[])?;
+    a.require_super()?;
     let (p, end) = period_end(q.period.as_deref())?;
     let rows: Vec<(String, String, String, Option<Value>, i64)> = sqlx::query_as(
         "SELECT f.name, f.email, f.code, f.payout_details, sum(c.amount)::bigint
@@ -267,7 +271,8 @@ async fn payouts_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<P
 }
 
 async fn mark_paid(State(st): State<AppState>, a: AdminUser, Json(q): Json<PeriodQ>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_super()?;
+    a.require_step_up()?;
     let (p, end) = period_end(q.period.as_deref())?;
     let mut tx = st.db.begin().await?;
     // Lock the rows, then aggregate (FOR UPDATE can't be combined with GROUP BY).
@@ -305,7 +310,7 @@ async fn mark_paid(State(st): State<AppState>, a: AdminUser, Json(q): Json<Perio
     Ok(Json(json!({ "ok": true, "count": due.len(), "total_aud": total })))
 }
 
-// ── orgs (owner) ───────────────────────────────────────────────
+// ── orgs (admin) ───────────────────────────────────────────────
 
 fn terms_label(t: Option<i32>) -> &'static str {
     match t {
@@ -316,7 +321,7 @@ fn terms_label(t: Option<i32>) -> &'static str {
 }
 
 async fn list_orgs(State(st): State<AppState>, a: AdminUser, Query(q): Query<StatusQ>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let rows: Vec<(Uuid, String, Option<String>, String, Option<String>, i64, i64, i64, Option<i32>)> = sqlx::query_as(
         "SELECT g.id, g.name, g.abn, g.status, g.type,
                 (SELECT count(*) FROM org_members m WHERE m.org_id = g.id),
@@ -366,7 +371,7 @@ async fn org_json(conn: &mut sqlx::PgConnection, id: Uuid) -> AppResult<Value> {
 }
 
 async fn get_org(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(org_json(&mut c, id).await?))
 }
@@ -416,7 +421,7 @@ struct OrgUpdate {
 }
 
 async fn update_org(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(o): Json<OrgUpdate>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     if o.status.as_deref().is_some_and(|s| !["pending", "approved", "rejected", "suspended"].contains(&s))
         || o.discount_pct.is_some_and(|p| !(0..=100).contains(&p))
         || o.moq.is_some_and(|m| m < 1)
@@ -526,7 +531,7 @@ struct AddMember {
 }
 
 async fn add_member(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<AddMember>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let email = b.email.trim().to_ascii_lowercase();
     if !crate::routes::subscribe::valid_email(&email) || (b.role != "org_admin" && b.role != "buyer") {
         return Err(AppError::bad("invalid_member", "Valid email and role (org_admin or buyer) required"));
@@ -565,14 +570,14 @@ async fn add_member(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uui
 }
 
 async fn remove_member(State(st): State<AppState>, a: AdminUser, Path((id, mid)): Path<(Uuid, Uuid)>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let r = sqlx::query("DELETE FROM org_members WHERE org_id = $1 AND customer_id = $2").bind(id).bind(mid).execute(&mut *tx).await?;
     if r.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
     sqlx::query("UPDATE customers SET org_id = NULL WHERE id = $1 AND org_id = $2").bind(mid).bind(id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM customer_sessions WHERE customer_id = $1").bind(mid).execute(&mut *tx).await?;
+    auth::revoke_customer(&mut tx, mid).await?;
     audit::record(&mut tx, &a.ctx(), "org.member_remove", "org", Some(id.to_string()), Some(json!({"customer_id": mid})), None).await?;
     tx.commit().await?;
     Ok(ok())
@@ -581,7 +586,7 @@ async fn remove_member(State(st): State<AppState>, a: AdminUser, Path((id, mid))
 // ── returns / refund approvals ─────────────────────────────────
 
 async fn list_returns(State(st): State<AppState>, a: AdminUser, Query(q): Query<StatusQ>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment", "finance"])?;
+    a.require_admin()?;
     let fin = settings::finance(&st.db).await?;
     let rows: Vec<(Uuid, Uuid, i64, String, i64, Option<String>, String, DateTime<Utc>, Option<String>, bool, i64)> = sqlx::query_as(
         "SELECT r.id, r.order_id, o.number, o.email, r.amount_aud, r.reason, r.status, r.created_at, r.requested_by, r.repeat_flag,
@@ -604,9 +609,12 @@ async fn list_returns(State(st): State<AppState>, a: AdminUser, Query(q): Query<
 }
 
 async fn approve_return(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
-    if refunds::requires_owner(&st, id).await? && a.role != "owner" {
-        return Err(AppError::ForbiddenCode("owner_required", "This refund needs owner approval".into()));
+    a.require_admin()?;
+    if refunds::requires_superadmin(&st, id).await? {
+        if !a.is_super() {
+            return Err(AppError::ForbiddenCode("superadmin_required", "This refund needs superadmin approval".into()));
+        }
+        a.require_step_up()?;
     }
     refunds::process(&st, id, &a.ctx()).await?;
     Ok(ok())
@@ -619,7 +627,7 @@ struct RejectIn {
 }
 
 async fn reject_return(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, body: Option<Json<RejectIn>>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
+    a.require_admin()?;
     let note = body.and_then(|b| b.0.note).unwrap_or_default();
     let mut tx = st.db.begin().await?;
     let row: Option<(Uuid, String, i64)> = sqlx::query_as(

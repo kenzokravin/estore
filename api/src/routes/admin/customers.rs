@@ -19,7 +19,6 @@ use crate::{
     state::AppState,
 };
 
-const READ: &[&str] = &["finance"];
 
 pub const SEGMENTS: [&str; 7] = ["Champions", "Loyal", "Potential", "New", "At Risk", "Can't Lose", "Lost"];
 
@@ -93,7 +92,7 @@ async fn rows(conn: &mut sqlx::PgConnection, q: &ListQ, limit: i64, offset: i64)
 }
 
 async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let per = 50;
     let page = q.page.unwrap_or(1).max(1);
     let items = rows(&mut *st.db.acquire().await?, &q, per, (page - 1) * per).await?;
@@ -111,7 +110,7 @@ async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) 
 }
 
 async fn csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) -> AppResult<Response> {
-    a.require(READ)?;
+    a.require_admin()?;
     // Reports run under the 30 s statement timeout (DB rule 7), not the 5 s public one.
     let mut tx = st.db.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
@@ -131,7 +130,7 @@ async fn csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) -
 }
 
 async fn detail(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(READ)?;
+    a.require_admin()?;
     let (email, name, created, org_id): (String, Option<String>, DateTime<Utc>, Option<Uuid>) =
         sqlx::query_as("SELECT email, name, created_at, org_id FROM customers WHERE id = $1")
             .bind(id)

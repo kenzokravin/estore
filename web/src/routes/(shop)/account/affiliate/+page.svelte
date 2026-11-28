@@ -5,6 +5,9 @@
 	import { call } from '$lib/client';
 	import { SITE } from '$lib/site';
 	import type { Money } from '$lib/types';
+	import SocialLinks, { type Socials } from '$lib/components/SocialLinks.svelte';
+	import SocialsEditor from '$lib/components/SocialsEditor.svelte';
+	import { ApiFail } from '$lib/client';
 
 	type Dash = {
 		code: string;
@@ -17,6 +20,7 @@
 		payable: Money;
 		paid: Money;
 		payouts: { period: string; amount: Money; paid_at: string | null }[];
+		socials: Socials;
 	};
 
 	let d = $state<Dash | null>(null);
@@ -30,6 +34,31 @@
 			err = 'Sign in with an approved affiliate account to see your dashboard.';
 		}
 	});
+
+	let editing = $state(false);
+	let draft = $state<Socials>({});
+	let saving = $state(false);
+	let sMsg = $state<string | null>(null);
+	let sErr = $state<string | null>(null);
+	function edit() {
+		draft = JSON.parse(JSON.stringify(d?.socials ?? {}));
+		editing = true;
+		sMsg = sErr = null;
+	}
+	async function saveSocials() {
+		saving = true;
+		sErr = null;
+		try {
+			const r = await call<{ socials: Socials }>('PUT', '/api/affiliate/socials', { socials: draft });
+			if (d) d.socials = r.socials;
+			editing = false;
+			sMsg = 'Saved.';
+		} catch (e) {
+			sErr = e instanceof ApiFail ? e.message : 'Something went wrong.';
+		} finally {
+			saving = false;
+		}
+	}
 
 	const link = $derived(d ? `${SITE.url}/?ref=${d.code}` : '');
 	async function copy() {
@@ -65,6 +94,21 @@
 			<div><p class="label">Payable</p><p class="k">{d.payable.formatted}</p></div>
 			<div><p class="label">Paid To Date</p><p class="k">{d.paid.formatted}</p></div>
 		</div>
+		<section class="soc">
+			<div class="soc-h">
+				<h2 class="h">Your Socials</h2>
+				{#if !editing}<button class="btn ghost" onclick={edit}>Edit</button>{/if}
+			</div>
+			{#if editing}
+				<SocialsEditor bind:value={draft} />
+				{#if sErr}<p class="notice err" role="alert">{sErr}</p>{/if}
+				<div class="row"><button class="btn" onclick={saveSocials} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button><button class="btn ghost" onclick={() => (editing = false)}>Cancel</button></div>
+			{:else}
+				{#if d.socials && Object.keys(d.socials).some((k) => k !== 'followers')}<SocialLinks socials={d.socials} size={20} counts />{:else}<p class="hint">Add your profiles so we can feature you.</p>{/if}
+				{#if sMsg}<p class="hint" role="status">{sMsg}</p>{/if}
+			{/if}
+		</section>
+
 		<h2 class="h">Payouts</h2>
 		<table>
 			<thead class="label"><tr><th>Period</th><th>Amount</th><th>Status</th></tr></thead>
@@ -120,6 +164,20 @@
 		font-weight: 600;
 		font-size: 28px;
 		margin-top: 6px !important;
+	}
+	.soc {
+		display: grid;
+		gap: 14px;
+		border-top: var(--rule-ink);
+		padding: 24px 0 40px;
+	}
+	.soc-h {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+	.soc-h .h {
+		margin: 0;
 	}
 	.h {
 		font-size: 24px;

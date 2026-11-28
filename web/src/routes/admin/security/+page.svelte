@@ -13,14 +13,14 @@
 				<p class="hint">Re-enrolling needs a code from your current authenticator, then generates a new secret and signs out your other sessions. Each code works once. Lost your device? Ask the owner to reset your account.</p>
 				<div><a class="btn ghost a-btn" href="/admin/security/totp">Re-Enrol Authenticator</a></div>
 			{:else}
-				<p><span class="pill draft">Off</span> {data.me?.role === 'owner' || data.me?.role === 'finance' ? 'Required for your role.' : 'Strongly recommended.'}</p>
+				<p><span class="pill draft">Off</span> Required for every admin account.</p>
 				<div><a class="btn a-btn" href="/admin/security/totp">Set Up Authenticator</a></div>
 			{/if}
 		</section>
 		<section class="a-card">
 			<h2>Session<Info term="session" /></h2>
 			<p class="mono">{data.me?.email}</p>
-			<p class="hint">Admin sessions end after 30 minutes idle or 12 hours total. Recent sign-ins are in Login History (owner).</p>
+			<p class="hint">Admin sessions last a rolling 30 days by default; sensitive actions ask for a fresh authenticator code every 12 hours. Recent sign-ins are in Logins (superadmin).</p>
 		</section>
 	</div>
 </div>

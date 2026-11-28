@@ -92,6 +92,8 @@ async fn subscribe(State(st): State<AppState>, client: ClientInfo, Json(b): Json
 #[derive(Deserialize)]
 struct TokenQ {
     token: String,
+    /// Signed campaign send token (FINANCE 60): attributes the unsubscribe to that campaign.
+    s: Option<String>,
 }
 
 async fn confirm(State(st): State<AppState>, Query(q): Query<TokenQ>) -> AppResult<Redirect> {
@@ -136,23 +138,41 @@ async fn confirm(State(st): State<AppState>, Query(q): Query<TokenQ>) -> AppResu
     Ok(Redirect::to("/community/confirmed"))
 }
 
-async fn do_unsub(st: &AppState, token: &str) -> AppResult<bool> {
-    let r = sqlx::query(
-        "UPDATE subscribers SET status = 'unsubscribed', unsubscribed_at = now() WHERE token = $1 AND status <> 'unsubscribed'",
+async fn do_unsub(st: &AppState, token: &str, send: Option<&str>) -> AppResult<bool> {
+    let send_id = send.and_then(|s| crate::routes::email_track::verify(&st.cfg.secret, s));
+    let mut tx = st.db.begin().await?;
+    let sub: Option<(uuid::Uuid,)> = sqlx::query_as(
+        "UPDATE subscribers SET status = 'unsubscribed', unsubscribed_at = now() WHERE token = $1 AND status <> 'unsubscribed' RETURNING id",
     )
     .bind(token)
-    .execute(&st.db)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(r.rows_affected() > 0)
+    if let Some((sid,)) = sub {
+        // The signed send if it belongs to this subscriber; else their latest send in the last 30 days.
+        let hit: Option<(uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
+            "UPDATE campaign_sends SET unsubscribed_at = now() WHERE id = (
+                SELECT id FROM campaign_sends WHERE subscriber_id = $1 AND (id = $2 OR ($2 IS NULL AND sent_at > now() - interval '30 days'))
+                ORDER BY sent_at DESC LIMIT 1) RETURNING id, campaign_id",
+        )
+        .bind(sid)
+        .bind(send_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((_, cid)) = hit {
+            sqlx::query("UPDATE subscribers SET unsubscribed_campaign_id = $2 WHERE id = $1").bind(sid).bind(cid).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(sub.is_some())
 }
 
 async fn unsubscribe_get(State(st): State<AppState>, Query(q): Query<TokenQ>) -> AppResult<Redirect> {
-    do_unsub(&st, &q.token).await?;
+    do_unsub(&st, &q.token, q.s.as_deref()).await?;
     Ok(Redirect::to("/community/unsubscribed"))
 }
 
 /// RFC 8058 one-click (`List-Unsubscribe-Post`).
 async fn unsubscribe_post(State(st): State<AppState>, Query(q): Query<TokenQ>) -> AppResult<Json<Value>> {
-    do_unsub(&st, &q.token).await?;
+    do_unsub(&st, &q.token, q.s.as_deref()).await?;
     Ok(Json(json!({ "ok": true })))
 }

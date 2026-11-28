@@ -9,6 +9,7 @@
 		required?: boolean;
 		options?: [string, string][];
 		autocomplete?: string;
+		placeholder?: string;
 		half?: boolean;
 	};
 
@@ -17,8 +18,17 @@
 		fields,
 		submit = 'Submit',
 		success = 'Thanks — we’ll be in touch.',
-		initial = {}
-	}: { endpoint: string; fields: Field[]; submit?: string; success?: string; initial?: Record<string, string> } = $props();
+		initial = {},
+		validate
+	}: {
+		endpoint: string;
+		fields: Field[];
+		submit?: string;
+		success?: string;
+		initial?: Record<string, string>;
+		/** Client-side check before submit; return a message to block (the api re-validates). */
+		validate?: (values: Record<string, string>) => string | null;
+	} = $props();
 
 	let values = $state<Record<string, string>>({ ...untrack(() => initial) });
 	let phase = $state<'idle' | 'busy' | 'done' | 'error'>('idle');
@@ -30,6 +40,12 @@
 
 	async function onsubmit(e: SubmitEvent) {
 		e.preventDefault();
+		const problem = validate?.(values);
+		if (problem) {
+			phase = 'error';
+			msg = problem;
+			return;
+		}
 		phase = 'busy';
 		try {
 			await call('POST', endpoint, { ...values, hp, t: Date.now() - started });
@@ -48,7 +64,7 @@
 		<div class="hp" aria-hidden="true"><label>Leave this empty<input tabindex="-1" autocomplete="off" name="company_website" bind:value={hp} /></label></div>
 		{#each fields as f (f.name)}
 			<label class="field" class:half={f.half} for="{uid}-{f.name}">
-				<span>{f.label}{f.required ? ' *' : ''}</span>
+				<span>{f.label}{#if f.required}<span class="req" aria-hidden="true">*</span>{/if}</span>
 				{#if f.type === 'textarea'}
 					<textarea id="{uid}-{f.name}" name={f.name} required={f.required} bind:value={values[f.name]}></textarea>
 				{:else if f.type === 'select'}
@@ -63,6 +79,7 @@
 						type={f.type ?? 'text'}
 						required={f.required}
 						autocomplete={(f.autocomplete ?? 'on') as AutoFill}
+						placeholder={f.placeholder}
 						bind:value={values[f.name]}
 					/>
 				{/if}

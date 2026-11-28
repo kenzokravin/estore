@@ -65,7 +65,7 @@
 	<header class="a-head">
 		<div><p class="label"><a href="/admin/security">Security</a> / Authenticator</p><h1>{reenrol ? 'Re-Enrol 2FA' : 'Set Up 2FA'}</h1></div>
 	</header>
-	{#if data.me?.totp_required}<p class="notice err" role="alert">Your role requires two-factor authentication. Finish setup to continue.</p>{/if}
+	{#if data.me?.totp_required}<p class="notice err" role="alert">Two-factor authentication is required for every admin account. Finish setup to continue.</p>{/if}
 	{#if reenrol && !secret}
 		<form class="a-card current" onsubmit={confirmCurrent}>
 			<h2>Confirm Current Authenticator</h2>

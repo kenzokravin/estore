@@ -4,6 +4,7 @@ pub mod agent;
 pub mod cart;
 pub mod checkout;
 pub mod contact;
+pub mod email_track;
 pub mod partners;
 pub mod public;
 pub mod ses;
@@ -23,6 +24,7 @@ pub fn app(state: AppState) -> Router {
         .merge(cart::router())
         .merge(checkout::router())
         .merge(subscribe::router())
+        .merge(email_track::router())
         .merge(contact::router())
         .merge(visit::router())
         .merge(account::router())
@@ -35,6 +37,7 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .merge(agent::router(state.clone()))
+        .layer(middleware::from_fn_with_state(state.clone(), guard::session_cookie))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), guard::origin_check))
         .layer(middleware::from_fn_with_state(state.clone(), guard::global_limit))

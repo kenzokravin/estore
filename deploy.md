@@ -142,3 +142,10 @@ ssh ubuntu@<ip> 'cd /opt/southstar && TAG=manual docker compose pull && TAG=manu
 - [ ] Stripe test-mode order end-to-end, then switch keys to live
 - [ ] SES out of sandbox; send a test campaign
 - [ ] Lighthouse ≥ 95 on home + product
+
+## 8. Backups (off-site)
+
+1. **Cloudflare R2**: dashboard → R2 → create bucket `southstar-backups` (location hint: Oceania/APAC) → Manage R2 API tokens → create token with *Object Read & Write* on that bucket only → set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`. Add lifecycle rule: delete objects older than 400 days.
+2. **Lightsail bucket** `southstar-backups` (private) + access key → `BACKUP_S3_*`.
+3. **Encryption key** (do this on your own machine, not the server): `age-keygen -o southstar-backup.key` → put the *public* key (`age1…`) in `BACKUP_PUBLIC_KEY`. Store `southstar-backup.key` offline (password manager + USB). Without it backups cannot be read — and without it, neither can an attacker.
+4. Restore: download dump → `age -d -i southstar-backup.key dump.age > dump.pgc` → `pg_restore --clean --no-owner -d "$DATABASE_URL" dump.pgc`.

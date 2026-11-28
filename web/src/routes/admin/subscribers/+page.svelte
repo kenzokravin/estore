@@ -2,6 +2,7 @@
 	import Info from '$lib/admin/Info.svelte';
 	import { load } from '$lib/admin/mock';
 	import { adm, qs } from '$lib/admin/api';
+	import SubscriberStats from '$lib/admin/SubscriberStats.svelte';
 
 	let { data } = $props();
 	type Row = { id: string; email: string; status: string; source: string; created_at: string };
@@ -37,6 +38,7 @@
 		<div><p class="label">Marketing · {total.toLocaleString()}</p><h1>Subscribers</h1></div>
 		<div class="actions"><a class="btn ghost a-btn" href="/api/admin/subscribers.csv">Export CSV</a></div>
 	</header>
+	{#if !data.demo}<SubscriberStats />{/if}
 	<div class="a-filters">
 		<label class="field"><span>Search</span><input bind:value={q} oninput={() => (pg = 1)} /></label>
 		<label class="field">

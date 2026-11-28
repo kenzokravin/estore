@@ -36,7 +36,7 @@ pub enum Restock {
 }
 
 /// `amount_aud` is the cumulative refunded value on the order including this request (S16: splitting a
-/// big refund into several under-limit ones must not dodge owner approval).
+/// big refund into several under-limit ones must not dodge superadmin approval).
 pub fn needs_approval(amount_aud: i64, repeat_flag: bool, fin: &settings::Finance) -> bool {
     repeat_flag || amount_aud > fin.refund_auto_approve_max_aud
 }
@@ -55,8 +55,8 @@ pub async fn approval_basis(conn: &mut sqlx::PgConnection, id: Uuid) -> AppResul
     row.ok_or(AppError::NotFound)
 }
 
-/// Does approving/processing refund `id` need the owner?
-pub async fn requires_owner(st: &AppState, id: Uuid) -> AppResult<bool> {
+/// Does approving/processing refund `id` need a superadmin?
+pub async fn requires_superadmin(st: &AppState, id: Uuid) -> AppResult<bool> {
     let fin = settings::finance(&st.db).await?;
     let mut conn = st.db.acquire().await?;
     let (cumulative, repeat) = approval_basis(&mut conn, id).await?;

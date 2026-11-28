@@ -3,6 +3,8 @@
 	import { adm, qs } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
 	import { aud, num, date } from '$lib/admin/fmt';
+	import SocialLinks, { type Socials } from '$lib/components/SocialLinks.svelte';
+	import { isSuper } from '$lib/admin/roles';
 
 	let { data } = $props();
 
@@ -12,8 +14,7 @@
 		email: string;
 		code: string;
 		status: 'pending' | 'approved' | 'rejected';
-		platform: string;
-		handle: string;
+		socials: Socials;
 		discount_pct: number;
 		commission_pct: number;
 		clicks: number;
@@ -106,10 +107,12 @@
 <div class="a-page wide">
 	<header class="a-head">
 		<div><p class="label">Partners</p><h1>Affiliates</h1></div>
-		<div class="actions">
-			<a class="btn ghost a-btn" href="/api/admin/affiliates/payouts.csv{qs({ period })}">Payout CSV ({period})</a>
-			<button class="btn a-btn" onclick={markPaid}>Mark {period} Paid</button>
-		</div>
+		{#if isSuper(data.me?.role)}
+			<div class="actions">
+				<a class="btn ghost a-btn" href="/api/admin/affiliates/payouts.csv{qs({ period })}">Payout CSV ({period})</a>
+				<button class="btn a-btn" onclick={markPaid}>Mark {period} Paid</button>
+			</div>
+		{/if}
 	</header>
 	<p class="notice">Commission is held 30 days (return window)<Info term="commission_hold" />, then becomes payable. Payable now: <strong class="mono">{aud(payableTotal)}</strong>. Refunds reverse commission automatically.</p>
 	<div class="chips" style="margin-top:16px">
@@ -150,11 +153,12 @@
 	{:else}
 	<div class="scroll">
 		<table class="a-table">
-			<thead><tr><th>Affiliate</th><th>Code</th><th>Status</th><th class="r">Buyer %<Info term="buyer_discount" /></th><th class="r">Commission %<Info term="commission" /></th><th class="r">Clicks</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Pending<Info term="commission_hold" /></th><th class="r">Payable</th><th class="r">Paid</th><th></th></tr></thead>
+			<thead><tr><th>Affiliate</th><th>Socials<Info term="socials" /></th><th>Code</th><th>Status</th><th class="r">Buyer %<Info term="buyer_discount" /></th><th class="r">Commission %<Info term="commission" /></th><th class="r">Clicks</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Pending<Info term="commission_hold" /></th><th class="r">Payable</th><th class="r">Paid</th><th></th></tr></thead>
 			<tbody>
 				{#each rows as a (a.id)}
 					<tr>
-						<td>{a.name}<br /><span class="label">{a.platform} · {a.handle}</span></td>
+						<td><a class="nm" href="/admin/affiliates/{a.id}">{a.name}</a><br /><span class="label">{a.email}</span></td>
+						<td class="nowrap"><SocialLinks socials={a.socials} />{#if !a.socials || !Object.keys(a.socials).filter((k) => k !== 'followers').length}<span class="label">—</span>{/if}</td>
 						<td class="mono">{a.code}</td>
 						<td><span class="pill" class:on={a.status === 'approved'} class:draft={a.status === 'pending'}>{a.status}</span></td>
 						<td class="r"><input class="cell n" type="number" min="0" max="50" value={a.discount_pct} onchange={(e) => update(a, { discount_pct: Number(e.currentTarget.value) })} aria-label="Buyer discount for {a.code}" /></td>
@@ -176,7 +180,7 @@
 					</tr>
 					{#if open === a.id}
 						<tr>
-							<td colspan="12" class="drill">
+							<td colspan="13" class="drill">
 								<table class="a-table">
 									<thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Commission</th></tr></thead>
 									<tbody>
@@ -205,9 +209,6 @@
 	.bad {
 		font-weight: 700;
 	}
-	.wide {
-		max-width: 1440px;
-	}
 	.scroll {
 		overflow-x: auto;
 	}
@@ -217,6 +218,13 @@
 	}
 	.nowrap {
 		white-space: nowrap;
+	}
+	.nm {
+		font-weight: 500;
+	}
+	.nm:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.drill {
 		background: var(--grey-1);

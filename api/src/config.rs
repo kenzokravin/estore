@@ -16,6 +16,9 @@ pub struct Config {
     pub seed: bool,
     pub upload_dir: String,
     pub secure_cookies: bool,
+    /// HMAC key for signed tokens (newsletter tracking). `SESSION_SECRET`; a random per-process key
+    /// (with a warning) when unset, so links from a previous run stop resolving.
+    pub secret: String,
     /// Owner/finance must enrol TOTP before using the admin (S5). `TOTP_ENFORCE=0` disables (dev only).
     pub totp_enforce: bool,
     /// SES feedback SNS topic ARN(s) accepted by `/api/ses/events` (comma separated). Empty = any
@@ -80,6 +83,10 @@ impl Config {
             fx_api_url: opt("FX_API_URL").unwrap_or_else(|| "https://api.frankfurter.app/latest?from=AUD".into()),
             seed: opt("SEED").as_deref() == Some("1"),
             upload_dir: opt("UPLOAD_DIR").unwrap_or_else(|| "./uploads".into()),
+            secret: opt("SESSION_SECRET").filter(|s| s.len() >= 16).unwrap_or_else(|| {
+                tracing::warn!("SESSION_SECRET unset or short: using a random key (tracking links won't survive a restart)");
+                crate::auth::random_token()
+            }),
             totp_enforce: opt("TOTP_ENFORCE").as_deref() != Some("0"),
             sns_topic_arns: opt("SES_SNS_TOPIC_ARN")
                 .map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())

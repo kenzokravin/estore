@@ -22,7 +22,6 @@ use crate::{
     state::AppState,
 };
 
-const EDIT: &[&str] = &["editor"];
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -301,7 +300,7 @@ struct ProductListRow {
 }
 
 async fn list_products(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let mut rows: Vec<ProductListRow> = sqlx::query_as(
         "SELECT p.id, p.slug, p.title, p.status, p.featured,
                 (SELECT count(*) FROM variants v WHERE v.product_id = p.id) AS variants,
@@ -397,7 +396,7 @@ pub async fn load_product(conn: &mut PgConnection, id: Uuid) -> AppResult<Value>
 }
 
 async fn get_product(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let mut conn = st.db.acquire().await?;
     Ok(Json(load_product(&mut conn, id).await?))
 }
@@ -514,7 +513,7 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
 }
 
 async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: ProductIn) -> AppResult<Value> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     validate(&mut p)?;
     p.description_html = rich(&st.db, &p.description_html).await?;
     if !p.collections.is_empty() {
@@ -603,7 +602,7 @@ async fn update_product(
 }
 
 async fn delete_product(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = load_product(&mut tx, id).await?;
     let (orders,): (i64,) = sqlx::query_as(
@@ -662,7 +661,7 @@ async fn load_collection(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> 
 }
 
 async fn list_collections(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(
         "SELECT to_jsonb(c) || jsonb_build_object('products', (SELECT count(*) FROM collection_products cp WHERE cp.collection_id = c.id))
          FROM collections c ORDER BY sort, title",
@@ -673,13 +672,13 @@ async fn list_collections(State(st): State<AppState>, a: AdminUser) -> AppResult
 }
 
 async fn get_collection(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let mut conn = st.db.acquire().await?;
     Ok(Json(load_collection(&mut conn, id).await?))
 }
 
 async fn upsert_collection(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: CollectionIn) -> AppResult<Value> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let slug = slugify(if c.slug.is_empty() { &c.title } else { &c.slug });
     if slug.is_empty() {
         return Err(AppError::bad("invalid_collection", "Title is required"));
@@ -735,7 +734,7 @@ async fn update_collection(
 }
 
 async fn delete_collection(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = load_collection(&mut tx, id).await?;
     sqlx::query("DELETE FROM collections WHERE id = $1").bind(id).execute(&mut *tx).await?;
@@ -774,19 +773,19 @@ async fn load_chart(conn: &mut PgConnection, id: Uuid) -> AppResult<Value> {
 }
 
 async fn list_size_charts(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(&format!("{CHART_SELECT} ORDER BY lower(sc.name)")).fetch_all(&st.db).await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
 }
 
 async fn get_size_chart(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "fulfilment"])?;
+    a.require_admin()?;
     let mut conn = st.db.acquire().await?;
     Ok(Json(load_chart(&mut conn, id).await?))
 }
 
 async fn upsert_size_chart(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: SizeChartIn) -> AppResult<Value> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let name: String = c.name.trim().chars().take(80).collect();
     if name.is_empty() {
         return Err(AppError::bad("invalid_size_chart", "Name is required"));
@@ -837,7 +836,7 @@ async fn update_size_chart(
 
 /// Products using the chart fall back to none (FK `ON DELETE SET NULL`).
 async fn delete_size_chart(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = load_chart(&mut tx, id).await?;
     sqlx::query("DELETE FROM size_charts WHERE id = $1").bind(id).execute(&mut *tx).await?;

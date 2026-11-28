@@ -20,6 +20,9 @@
 	let returns = $state<Ret[]>([]);
 	let returning = $state<Order | null>(null);
 	let returnReason = $state('');
+	// S21: returns need a password (or email-link) proof from the last 15 minutes.
+	let needReauth = $state(false);
+	let reauthPw = $state('');
 	let returnMsg = $state<string | null>(null);
 	let loading = $state(true);
 	let tab = $state<'login' | 'register' | 'magic'>('login');
@@ -76,7 +79,27 @@
 			returnReason = '';
 			returns = (await call<{ items: Ret[] }>('GET', '/api/account/returns')).items;
 		} catch (err) {
+			if (err instanceof ApiFail && err.code === 'reauth_required') {
+				needReauth = true;
+				returnMsg = null;
+				return;
+			}
 			returnMsg = err instanceof ApiFail ? err.message : 'Could not request a return.';
+		}
+	}
+	async function reauth(e: SubmitEvent) {
+		e.preventDefault();
+		try {
+			await call('POST', '/api/account/reauth', { password: reauthPw });
+			needReauth = false;
+			reauthPw = '';
+			await requestReturn(new SubmitEvent('submit'));
+		} catch (err) {
+			if (err instanceof ApiFail && err.code === 'use_magic_link' && me) {
+				await call('POST', '/api/account/magic-link', { email: me.email, next: '/account' }).catch(() => {});
+				returnMsg = 'We’ve emailed you a sign-in link — open it, then request the return again.';
+				needReauth = false;
+			} else returnMsg = err instanceof ApiFail ? err.message : 'Something went wrong.';
 		}
 	}
 
@@ -122,6 +145,13 @@
 							<label class="field"><span>Reason</span><select required bind:value={returnReason}><option value="" disabled>Select…</option><option>Wrong size</option><option>Not as described</option><option>Faulty</option><option>Changed my mind</option></select></label>
 							<div class="retrow"><button class="btn">Request Return</button><button type="button" class="btn ghost" onclick={() => (returning = null)}>Cancel</button></div>
 						</form>
+						{#if needReauth}
+							<form class="ret" onsubmit={reauth}>
+								<p><strong>Confirm it’s you.</strong> For your security, enter your password to continue.</p>
+								<label class="field"><span>Password</span><input type="password" autocomplete="current-password" required bind:value={reauthPw} /></label>
+								<div class="retrow"><button class="btn">Confirm</button></div>
+							</form>
+						{/if}
 					{/if}
 				{:else}
 					<p class="muted">No orders yet. <a href="/shop">Start shopping</a>.</p>

@@ -9,7 +9,7 @@
 	let { data } = $props();
 
 	$effect(() => {
-		if (data.me && data.me.role !== 'owner') goto('/admin');
+		if (data.me && data.me.role !== 'superadmin') goto('/admin');
 	});
 
 	const PER = 25;

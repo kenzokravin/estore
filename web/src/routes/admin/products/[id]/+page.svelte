@@ -8,6 +8,7 @@
 	import RichText from '$lib/admin/RichText.svelte';
 	import SeoFields from '$lib/admin/SeoFields.svelte';
 	import History from '$lib/admin/History.svelte';
+	import Info from '$lib/admin/Info.svelte';
 	import type { Image } from '$lib/types';
 
 	let { data } = $props();
@@ -148,7 +149,7 @@
 
 	// Saved variants: stock is read-only here (the api ignores it on save, so a stale editor can't
 	// overwrite sales that happened meanwhile). Changes are deltas via POST /inventory/adjust.
-	const canAdjust = $derived(data.me?.role === 'owner' || data.me?.role === 'fulfilment');
+	const canAdjust = $derived(!!data.me);
 	let adjusting = $state<string | null>(null);
 	let adjQty = $state('');
 	let adjReason = $state<'adjust' | 'damage' | 'count'>('count');
@@ -263,8 +264,8 @@
 						/>
 					</label>
 					<div class="a-row">
-						<label class="field"><span>Subtitle</span><input bind:value={p.subtitle} placeholder="UPF 50+ · Long Sleeve" /></label>
-						<label class="field"><span>URL Slug</span><input bind:value={p.slug} oninput={() => (slugTouched = true)} /></label>
+						<label class="field"><span>Subtitle<Info term="subtitle" /></span><input bind:value={p.subtitle} placeholder="UPF 50+ · Long Sleeve" /></label>
+						<label class="field"><span>URL Slug<Info term="slug" /></span><input bind:value={p.slug} oninput={() => (slugTouched = true)} /></label>
 					</div>
 					<div class="field">
 						<span>Description</span>
@@ -273,7 +274,7 @@
 				</section>
 
 				<section class="a-card">
-					<h2>Images</h2>
+					<h2>Images<Info term="product_images" /></h2>
 					<div class="imgs">
 						{#each p.images as img, i (img.url + i)}
 							<figure>
@@ -295,7 +296,7 @@
 				</section>
 
 				<section class="a-card">
-					<h2>Options</h2>
+					<h2>Options<Info term="option" /></h2>
 					{#each p.options as o, i (i)}
 						<div class="opt">
 							<input class="input" bind:value={o.name} placeholder="Option (Size, Colour, Volume)" />
@@ -315,14 +316,14 @@
 				</section>
 
 				<section class="a-card">
-					<h2>Variants · {p.variants.length}</h2>
+					<h2>Variants · {p.variants.length}<Info term="variant" /></h2>
 					<div class="bulk">
 						<label class="field"><span>Set All Prices (AUD)</span><input inputmode="decimal" onchange={(e) => setAll('price_aud', e.currentTarget.value)} /></label>
 						<label class="field"><span>Opening Stock (New Variants)</span><input inputmode="numeric" onchange={(e) => setAll('stock', e.currentTarget.value)} /></label>
 					</div>
 					<div class="scroll">
 						<table class="a-table vt">
-							<thead><tr><th>Variant</th><th>SKU</th><th>Price AUD</th><th>Compare At</th><th>Stock</th><th>FX</th></tr></thead>
+							<thead><tr><th>Variant</th><th>SKU<Info term="sku" /></th><th>Price AUD</th><th>Compare At<Info term="compare_at" /></th><th>Stock<Info term="stock_level" /></th><th>FX<Info term="price_override" /></th></tr></thead>
 							<tbody>
 								{#each p.variants as v, i (key(v.options))}
 									<tr>
@@ -391,7 +392,7 @@
 				</section>
 
 				<section class="a-card">
-					<h2>Specifications</h2>
+					<h2>Specifications<Info term="specs" /></h2>
 					{#each p.specs as s, i (i)}
 						<div class="spec">
 							<input class="input" bind:value={s.key} placeholder="Label (Fabric)" />
@@ -405,16 +406,16 @@
 
 			<div class="a-stack">
 				<section class="a-card">
-					<h2>Status</h2>
+					<h2>Status<Info term="product_status" /></h2>
 					<select class="input" bind:value={p.status}>
 						<option value="draft">Draft</option>
 						<option value="active">Active</option>
 						<option value="archived">Archived</option>
 					</select>
-					<label class="check"><input type="checkbox" bind:checked={p.featured} /> Featured (Southstar Pick)</label>
+					<div class="feat"><label class="check"><input type="checkbox" bind:checked={p.featured} /> Featured (Southstar Pick)</label><Info term="featured" /></div>
 				</section>
 				<section class="a-card">
-					<h2>Collections</h2>
+					<h2>Collections<Info term="collection" /></h2>
 					{#each allCollections as c (c.slug)}
 						<label class="check">
 							<input
@@ -432,7 +433,7 @@
 					{/each}
 				</section>
 				<section class="a-card">
-					<h2>Size Chart</h2>
+					<h2>Size Chart<Info term="size_chart" /></h2>
 					<select class="input" bind:value={p.size_chart_id} aria-label="Size chart">
 						<option value={null}>None</option>
 						{#each charts as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
@@ -444,7 +445,7 @@
 					<p class="hint"><a href="/admin/size-charts">Manage Size Charts</a></p>
 				</section>
 				<section class="a-card">
-					<h2>You May Also Like</h2>
+					<h2>You May Also Like<Info term="related_products" /></h2>
 					<p class="hint">Pinned first, in this order. Remaining slots fill from co-purchases, then the same collection. Out-of-stock picks are skipped.</p>
 					{#if p.related_product_ids.length}
 						<ol class="rel">
@@ -485,6 +486,10 @@
 </div>
 
 <style>
+	.feat {
+		display: flex;
+		align-items: center;
+	}
 	.imgs {
 		display: flex;
 		flex-wrap: wrap;

@@ -19,6 +19,8 @@
 		est_shipping_cost_aud: number;
 		target_margin_pct: number;
 		low_stock_email: string;
+		admin_session_days: number;
+		admin_idle_minutes: number | null;
 	};
 	let s = $state<Settings | null>(null);
 	let err = $state<string | null>(null);
@@ -100,6 +102,14 @@
 						<label class="field"><span>Target Margin %<Info term="target_margin" /></span><input type="number" min="0" max="90" bind:value={s.target_margin_pct} /></label>
 					</div>
 					<p class="hint">Used by the sale loss check: below 0 = LOSS, below target = THIN.</p>
+				</section>
+				<section class="a-card">
+					<h2>Admin Sessions<Info term="session" /></h2>
+					<div class="a-row">
+						<label class="field"><span>Stay Signed In (Days)</span><input type="number" min="1" max="90" required bind:value={s.admin_session_days} /></label>
+						<label class="field"><span>Idle Timeout (Minutes)</span><input type="number" min="5" max="1440" placeholder="Off" bind:value={s.admin_idle_minutes} /></label>
+					</div>
+					<p class="hint">Rolling: each visit extends the session. Leave idle timeout empty for off. Sensitive actions still ask for an authenticator code every 12 hours. Force sign-outs live under Sessions.</p>
 				</section>
 				<section class="a-card">
 					<h2>Inventory Alerts</h2>

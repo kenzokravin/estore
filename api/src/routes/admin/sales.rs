@@ -24,7 +24,6 @@ use crate::{
     state::AppState,
 };
 
-const EDIT: &[&str] = &["editor"];
 pub const CONFIRM_PHRASE: &str = "CONFIRM LOSS";
 
 pub fn router() -> Router<AppState> {
@@ -320,7 +319,7 @@ struct PreviewIn {
 }
 
 async fn preview(State(st): State<AppState>, a: AdminUser, Json(b): Json<PreviewIn>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let c = loss_check(&st.db, &b.kind, b.value, &b.targets, &b.exclude_variant_ids, b.block_codes).await?;
     Ok(Json(json!({ "variants": c.rows, "summary": c.summary })))
 }
@@ -356,7 +355,7 @@ struct ListQ {
 }
 
 async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let ids: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT s.id, (SELECT count(*) FROM sale_variant_snapshot x WHERE x.sale_id = s.id)
          FROM sales s WHERE ($1::text IS NULL OR s.status = $1)
@@ -389,7 +388,7 @@ async fn list(State(st): State<AppState>, a: AdminUser, Query(q): Query<ListQ>) 
 }
 
 async fn get_one(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(load(&mut c, id).await?))
 }
@@ -417,7 +416,7 @@ async fn write(conn: &mut PgConnection, id: Uuid, s: &SaleIn) -> AppResult<()> {
 }
 
 async fn create(State(st): State<AppState>, a: AdminUser, Json(s): Json<SaleIn>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     validate(&s)?;
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as(
@@ -442,7 +441,7 @@ async fn create(State(st): State<AppState>, a: AdminUser, Json(s): Json<SaleIn>)
 }
 
 async fn update(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(s): Json<SaleIn>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     validate(&s)?;
     let mut tx = st.db.begin().await?;
     let before = load(&mut tx, id).await?;
@@ -482,7 +481,7 @@ struct GoLive {
 }
 
 async fn go_live(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, body: Option<Json<GoLive>>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let b = body.map(|b| b.0).unwrap_or_default();
     let mut conn = st.db.acquire().await?;
     let s = load(&mut conn, id).await?;
@@ -540,7 +539,7 @@ async fn go_live(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>,
 }
 
 async fn end(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let r = sqlx::query("UPDATE sales SET status = 'ended', ends_at = now(), updated_at = now() WHERE id = $1 AND status IN ('live','scheduled')")
         .bind(id)
@@ -605,7 +604,7 @@ struct PicksQ {
 }
 
 async fn smart_picks(State(st): State<AppState>, a: AdminUser, Query(q): Query<PicksQ>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let n = q.n.unwrap_or(5).clamp(1, 100);
     let days = q.days.unwrap_or(180).clamp(1, 3650);
     let (filter, order) = match q.kind.as_deref().unwrap_or("low_performers") {
@@ -649,7 +648,7 @@ async fn smart_picks(State(st): State<AppState>, a: AdminUser, Query(q): Query<P
 // ── report ─────────────────────────────────────────────────────
 
 async fn report(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "finance"])?;
+    a.require_admin()?;
     let (starts, ends): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) =
         sqlx::query_as("SELECT starts_at, ends_at FROM sales WHERE id = $1").bind(id).fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
     let start = starts.unwrap_or_else(Utc::now);
@@ -713,7 +712,7 @@ struct VarQ {
 }
 
 async fn variants_search(State(st): State<AppState>, a: AdminUser, Query(q): Query<VarQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor", "finance", "fulfilment"])?;
+    a.require_admin()?;
     let like = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('%', "")));
     let rows: Vec<(Uuid, String, Value, String)> = sqlx::query_as(
         "SELECT v.id, v.sku, v.options, p.title FROM variants v JOIN products p ON p.id = v.product_id

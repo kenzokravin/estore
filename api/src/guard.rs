@@ -92,6 +92,25 @@ pub async fn cache_public(State(st): State<AppState>, req: Request, next: Next) 
     Response::from_parts(parts, Body::from(bytes))
 }
 
+/// S21 customer token rotation: the customer extractor may swap the session token; this sets the new
+/// cookie on the way out (unless the handler already set `ss_sid` itself, e.g. login/logout).
+pub async fn session_cookie(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
+    let slot = crate::auth::RotatedToken::default();
+    req.extensions_mut().insert(slot.clone());
+    let mut res = next.run(req).await;
+    let fresh = slot.0.lock().ok().and_then(|mut s| s.take());
+    if let Some(token) = fresh {
+        let sets_own = res.headers().get_all(header::SET_COOKIE).iter().any(|v| v.to_str().is_ok_and(|s| s.starts_with(&format!("{CUSTOMER_COOKIE}="))));
+        if !sets_own {
+            let c = crate::auth::cookie(&st, CUSTOMER_COOKIE, token, crate::auth::CUSTOMER_SESSION_DAYS);
+            if let Ok(v) = HeaderValue::from_str(&c.to_string()) {
+                res.headers_mut().append(header::SET_COOKIE, v);
+            }
+        }
+    }
+    res
+}
+
 /// Request timeout (S19): 15 s, except image uploads (decode + resize) at 60 s.
 pub async fn timeout(req: Request, next: Next) -> Response {
     let secs = if req.uri().path() == "/api/admin/uploads" { 60 } else { 15 };

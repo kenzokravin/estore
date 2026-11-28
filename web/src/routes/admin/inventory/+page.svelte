@@ -14,7 +14,7 @@
 
 	let { data } = $props();
 	const writable = $derived(canWrite(data.me?.role, 'inventory'));
-	const poWritable = $derived(data.me?.role === 'owner' || data.me?.role === 'finance');
+	const poWritable = $derived(canWrite(data.me?.role, 'inventory'));
 
 	let tab = $state(page.url.searchParams.get('tab') ?? 'stock');
 	type PO = { id: string; number: string; supplier_name: string; status: string; currency: string; total: number; ordered_at: string | null; expected_at: string | null };

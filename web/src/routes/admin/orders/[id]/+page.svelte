@@ -133,7 +133,7 @@
 			<div class="actions">
 				{#if o.radar_risk_level}<span class="risk {o.radar_risk_level}" title="Stripe Radar score {o.radar_risk_score ?? '—'}">Radar: {o.radar_risk_level}{o.radar_risk_score != null ? ` · ${o.radar_risk_score}` : ''}</span><Info term="radar" />{/if}
 				<span class="pill {o.status}">{o.status}</span>
-				{#if (data.me?.role === 'owner' || data.me?.role === 'fulfilment') && o.status !== 'refunded' && (o.refundable?.amount ?? 1) > 0 && ['paid', 'shipped', 'delivered', 'partially_refunded'].includes(o.status)}<button class="btn ghost a-btn" onclick={openRefund} aria-expanded={refunding}>Refund</button>{/if}
+				{#if o.status !== 'refunded' && (o.refundable?.amount ?? 1) > 0 && ['paid', 'shipped', 'delivered', 'partially_refunded'].includes(o.status)}<button class="btn ghost a-btn" onclick={openRefund} aria-expanded={refunding}>Refund</button>{/if}
 			</div>
 		{/if}
 	</header>

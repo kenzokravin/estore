@@ -25,7 +25,7 @@ Coastal/marine apparel e-commerce (AU-first). Self-hosted. Priorities: **design,
 | 16 | Admin visibility | `/admin` only reachable by typing URL: no links anywhere, not in sitemap/robots.txt, `X-Robots-Tag: noindex, nofollow` + `no-store`. Unauthed `/api/admin/*` → 404. Login rate-limited |
 | 17 | Audit log | Append-only `audit_log` (actor, action, entity, before/after jsonb, ip, UA). Every admin mutation + logins + system/agent orders, written in same tx. `/admin/audit` (owner) with filters, diff view, CSV; per-entity History panel |
 | 18 | Stubs | No domain/socials/ABN yet → `southstar.com.au`, `#`, placeholder ABN, all editable in admin settings |
-| 19a | Admin roles | **Two roles only**: `superadmin` (everything incl. finance, data, audit, settings, admin users, webhooks, refund approval > threshold, 2FA resets) and `admin` (catalogue, size charts, journal/pages, sales, discounts, newsletter, orders/returns ≤ threshold, inventory/POs, customers, affiliates, operators). Migration: owner→superadmin; editor/fulfilment/finance→admin. 2FA mandatory both. `/admin/users` (superadmin): invite by email (one-time set-password link), change role, deactivate, reset 2FA; last active superadmin can't be demoted/deactivated. Sidebar: collapsible groups with icons (Overview, Catalogue, Sales & Marketing, Orders, Partners, Finance & Data, System), open state remembered, role-filtered |
+| 19a | Admin roles | **Two roles only**: `superadmin` (everything incl. finance, data, audit, settings, admin users, webhooks, refund approval > threshold, 2FA resets) and `admin` (catalogue, size charts, journal/pages, sales, discounts, newsletter, orders/returns ≤ threshold, inventory/POs, customers, affiliates, operators). Migration: owner→superadmin; editor/fulfilment/finance→admin. 2FA mandatory both. `/admin/users` (superadmin): invite by email (one-time set-password link), change role, deactivate, reset 2FA; last active superadmin can't be demoted/deactivated. Sidebar: collapsible groups with icons (Overview, Catalogue, Sales & Marketing, Orders, Partners, Finance & Data, System), open state remembered, role-filtered. *Built 2026-11-28:* Data sits under Overview and Finance has its own group; invites are `invited` admins with a 48 h one-time link; the last-superadmin guard (409) is checked before the self-change guard; Superadmin also owns Sessions (S22) |
 
 Naming: "ACP" in code = **Agentic Commerce Protocol** only. Admin panel = `admin`.
 
@@ -45,7 +45,7 @@ Hidden from humans (no nav links, `noindex` on HTML, not in human sitemap), disc
 
 See `api/migrations/`. Core tables:
 
-- `admins`, `admin_sessions`
+- `admins`, `admin_sessions`, `admin_invites`, `todo_dismissals`
 - `customers`, `customer_sessions`, `magic_links`, `addresses`
 - `orgs` (operator), `org_members`, `org_prices`
 - `products`, `product_options`, `variants`, `variant_prices` (currency overrides), `product_images`, `collections`, `collection_products`
@@ -99,3 +99,22 @@ Agent: `/agent/*` proxied straight to api.
 | 49 | Agents | Agent catalog, MCP tool results and ACP checkout messages honour requested language (`lang` param / `Accept-Language`); prices still currency-driven |
 
 | 50 | Currencies (APAC/Oceania) | Add **THB, MYR, IDR, PHP, TWD** to AUD NZD JPY SGD HKD KRW EUR USD CAD GBP. Follow Stripe per-currency rules (zero-decimal list; TWD/IDR charged in whole units even where Stripe treats them as 2-decimal; minimum charge amounts). Nice-rounding per currency (e.g. ฿1,290, RM 189, Rp 1.290.000, ₱3,490, NT$2,690). Flags for TH/MY/ID/PH/TW. Later: VND, INR, FJD. Dropped: BRL. Off: NOK/SEK/CHF |
+
+## Saved payments & reordering — locked 2026-11-28
+
+| # | Topic | Decision |
+|---|---|---|
+| 51 | Saved methods | Stripe holds all credentials (PCI SAQ A); DB stores only Stripe `customer` + `payment_method` ids, brand, last4, expiry, type. Retail: opt-in "Save for next time" at checkout when logged in (Checkout Session `saved_payment_method_options` / `setup_future_usage=on_session`), Account → Payment Methods (list, set default, remove — remove requires fresh auth per S21). Link enabled for guests |
+| 52 | Operators | Payment methods attached to the **org** (Stripe Customer per org): card + **BECS Direct Debit** (AU bank account mandate via SetupIntent). Only `org_admin` adds/removes; `buyer` can use. Invoice terms (Net 14/30) unchanged |
+| 53 | Reordering | Operators: **saved order lists** (named templates of variant × qty, e.g. "Crew Uniform Pack") + **one-click reorder** from any past order or list → review screen (re-priced at current contract/sale price, stock checked, MOQ) → confirm → on-session charge to saved method (3DS handled by Stripe) or invoice. Retail: "Buy Again" on past orders → cart |
+| 54 | Deferred | **Standing orders** (auto-repeat monthly/quarterly) — later, needs approval + alert rules |
+| 55 | Safety | Saved methods never exposed to agents (agents use SPT, tier 2). Add/remove/use audited. Org admin notified by email when a method is added/removed. Expiring-card To-Do item for operators |
+
+## Backups & data retention — locked 2026-11-28
+
+| # | Topic | Decision |
+|---|---|---|
+| 56 | Nightly backups | `pg_dump -Fc` nightly (Australia/Sydney 02:00) by the api job runner (or a `backup` sidecar container), **encrypted client-side** (age/GPG public key from env `BACKUP_PUBLIC_KEY`; private key kept offline by owner) → uploaded to **(a) Lightsail bucket** `southstar-backups` and **(b) Cloudflare R2** bucket (off-AWS copy, S3-compatible, env `R2_*`). Retention: 30 daily + 12 monthly; R2 lifecycle rule deletes > 400 days. Lightsail managed-DB automatic backups (7-day PITR) remain on top |
+| 57 | Backup monitoring | Each run writes `backup_runs` (started, finished, size, sha256, targets ok/failed). Failure or no success in 26h → **Critical** To-Do + email. Monthly automated **restore test**: restore latest dump into a scratch DB, row-count sanity check, record result |
+| 58 | Break-glass export | Superadmin **System → Export**: step-up TOTP, builds encrypted ZIP (password chosen at download) with every table as CSV (UTF-8, formula-escaped) + the latest `pg_dump` + README describing tables. Streamed, never stored server-side; audited. Intended quarterly / before major changes |
+| 59 | Retention | **Never auto-delete** orders, ledger, refunds, expenses, GST/BAS data, audit log (ATO 5-year rule; reports depend on them). **Auto-prune after roll-up** (90 days): raw `visits` → `attribution_daily`, webhook payloads (keep id/type/status), expired sessions, magic links, abandoned carts. "Close financial year" archive tool deferred (≥ 5 years out) |

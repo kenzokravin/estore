@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Info from '$lib/admin/Info.svelte';
+	import TodoPanel from '$lib/admin/TodoPanel.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import Star from '$lib/components/Star.svelte';
 	import { adm, qs } from '$lib/admin/api';
@@ -68,7 +69,7 @@
 		<form onsubmit={login}>
 			<span class="star"><Star /></span>
 			<h1>Sign In</h1>
-			{#if expired}<p class="notice" role="status">Your session timed out after 30 minutes of inactivity. Sign in again.</p>{/if}
+			{#if expired}<p class="notice" role="status">You’ve been signed out — your session expired or was ended by a superadmin. Sign in again.</p>{/if}
 			<label class="field"><span>Email</span><input type="email" required autocomplete="username" bind:value={email} /></label>
 			<label class="field"><span>Password</span><input type="password" required autocomplete="current-password" bind:value={password} /></label>
 			{#if needTotp}
@@ -91,6 +92,8 @@
 				<a class="btn ghost a-btn" href={csv}>Export CSV</a>
 			</div>
 		</header>
+
+		{#if !data.me.totp_required}<TodoPanel demo={data.demo} />{/if}
 
 		{#if statsErr}<p class="notice err">{statsErr}</p>{/if}
 		{#if stats}

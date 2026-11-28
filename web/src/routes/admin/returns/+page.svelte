@@ -28,7 +28,7 @@
 	let note = $state('');
 	let tick = $state(0);
 
-	const owner = $derived(data.me?.role === 'owner');
+	const owner = $derived(data.me?.role === 'superadmin');
 
 	$effect(() => {
 		void tick;
@@ -64,7 +64,7 @@
 
 <div class="a-page">
 	<header class="a-head"><div><p class="label">Sell</p><h1>Returns & Refunds</h1></div></header>
-	<p class="notice">Refunds up to <strong class="mono">{aud(max)}</strong><Info term="refund_threshold" /> can be approved by fulfilment. Above that, or for customers flagged for repeat refunds<Info term="refund_repeat" />, an owner must approve. Change thresholds in Settings.</p>
+	<p class="notice">Refunds up to <strong class="mono">{aud(max)}</strong><Info term="refund_threshold" /> can be approved by any admin. Above that, or for customers flagged for repeat refunds<Info term="refund_repeat" />, a superadmin must approve. Change thresholds in Settings.</p>
 	<div class="chips" style="margin-top:16px">
 		{#each [['pending', 'Pending'], ['approved', 'Approved'], ['processed', 'Processed'], ['rejected', 'Rejected'], ['', 'All']] as [v, l] (v)}<button class:on={status === v} onclick={() => (status = v)}>{l}</button>{/each}
 	</div>
@@ -81,10 +81,10 @@
 					<td>{r.reason}</td>
 					<td class="mono">{dt(r.requested_at)}<br /><span class="label">{r.requested_by}</span></td>
 					<td class="r mono">{aud(r.amount_aud)}</td>
-					<td><span class="pill" class:on={r.status === 'processed'}>{r.status}</span>{#if r.needs_approval}<br /><span class="label">Owner approval</span>{/if}</td>
+					<td><span class="pill" class:on={r.status === 'processed'}>{r.status}</span>{#if r.needs_approval}<br /><span class="label">Superadmin approval</span>{/if}</td>
 					<td class="r nowrap">
 						{#if r.status === 'pending'}
-							<button class="btn a-btn" disabled={locked} title={locked ? 'Needs owner approval' : ''} onclick={() => approve(r)}>Approve</button>
+							<button class="btn a-btn" disabled={locked} title={locked ? 'Needs superadmin approval' : ''} onclick={() => approve(r)}>Approve</button>
 							<button class="btn ghost a-btn" onclick={() => (rejecting = r)}>Reject</button>
 						{/if}
 					</td>

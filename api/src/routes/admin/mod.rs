@@ -11,6 +11,11 @@ mod finance;
 mod inventory;
 mod partners;
 mod system;
+mod todo;
+mod data;
+pub(crate) mod users;
+mod sessions;
+mod newsletter_stats;
 
 pub use customers::{RFM_CTE, SEGMENTS};
 pub use finance::roll_recurring;
@@ -46,6 +51,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/me", get(me))
         .route("/totp/setup", post(totp_setup))
         .route("/totp/verify", post(totp_verify))
+        .route("/step-up", post(step_up))
         .route("/audit", get(audit_list))
         .route("/audit.csv", get(audit_csv))
         .merge(catalog::router())
@@ -58,6 +64,11 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(customers::router())
         .merge(partners::router())
         .merge(system::router())
+        .merge(todo::router())
+        .merge(data::router())
+        .merge(users::router())
+        .merge(sessions::router())
+        .merge(newsletter_stats::router())
         .layer(axum::middleware::from_fn_with_state(state, crate::guard::invalidate_on_write))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("x-robots-tag"),
@@ -143,8 +154,10 @@ async fn login(
         auth::lockout_notice(&st, "admin", &email);
         return Err(AppError::TooMany);
     }
+    // Invited (no password yet) and deactivated admins can't sign in; they get the same answer as
+    // an unknown email (S5: no enumeration).
     let row: Option<(Uuid, String, String, Option<String>)> =
-        sqlx::query_as("SELECT id, password_hash, role, totp_secret FROM admins WHERE email = $1")
+        sqlx::query_as("SELECT id, password_hash, role, totp_secret FROM admins WHERE email = $1 AND status = 'active' AND password_hash IS NOT NULL")
             .bind(&email)
             .fetch_optional(&st.db)
             .await?;
@@ -175,25 +188,21 @@ async fn login(
         });
     }
     let (id, _, role, secret) = row.expect("verified");
-    // S5: owner/finance must have TOTP; without it the session can only enrol.
+    // S5 / PLAN 19a: 2FA is mandatory for both roles; without it the session can only enrol.
     let has_secret = secret.is_some();
-    let mfa_ok = !(st.cfg.totp_enforce && !has_secret && (role == "owner" || role == "finance"));
+    let mfa_ok = !(st.cfg.totp_enforce && !has_secret);
     // Rotate: drop the session this browser had, if any.
     if let Some(old) = jar.get(ADMIN_COOKIE) {
         sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1").bind(auth::hash_token(old.value())).execute(&mut *tx).await?;
     }
     let token = auth::random_token();
-    sqlx::query("INSERT INTO admin_sessions (token_hash, admin_id, expires_at, mfa_ok) VALUES ($1,$2, now() + interval '12 hours', $3)")
-        .bind(auth::hash_token(&token))
-        .bind(id)
-        .bind(mfa_ok)
-        .execute(&mut *tx)
-        .await?;
+    // S21: rolling session (`admin_session_days`), at the account's epoch; a TOTP sign-in counts as the
+    // step-up for the next 12 h.
+    auth::insert_admin_session(&mut tx, &st, &token, id, mfa_ok, has_secret, &client).await?;
+    sqlx::query("UPDATE admins SET last_login_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
     audit::record(&mut tx, &AuditCtx::admin(id, &email, &client), "admin.login", "admin", Some(id.to_string()), None, None).await?;
     tx.commit().await?;
-    let mut c = auth::cookie(&st, ADMIN_COOKIE, token, 1);
-    c.set_same_site(axum_extra::extract::cookie::SameSite::Strict);
-    Ok((jar.add(c), Json(json!({ "id": id, "email": email, "role": role, "totp_enabled": has_secret, "totp_required": !mfa_ok }))))
+    Ok((jar.add(auth::admin_cookie(&st, token)), Json(json!({ "id": id, "email": email, "role": role, "totp_enabled": has_secret, "totp_required": !mfa_ok }))))
 }
 
 /// 30 s time-step a 6-digit code matches (current ±1 step for clock skew), constant-time compare.
@@ -255,7 +264,8 @@ async fn me(State(st): State<AppState>, a: AdminUser, jar: CookieJar) -> AppResu
     let enabled = secret_present(&st, a.id).await?;
     let token = jar.get(ADMIN_COOKIE).map(|c| auth::hash_token(c.value())).unwrap_or_default();
     let (mfa_ok,): (bool,) = sqlx::query_as("SELECT mfa_ok FROM admin_sessions WHERE token_hash = $1").bind(token).fetch_one(&st.db).await?;
-    Ok(Json(json!({ "id": a.id, "email": a.email, "role": a.role, "totp_enabled": enabled, "totp_required": !mfa_ok })))
+    let step_up_until = a.mfa_at.map(|t| t + chrono::Duration::hours(auth::STEP_UP_HOURS));
+    Ok(Json(json!({ "id": a.id, "email": a.email, "role": a.role, "totp_enabled": enabled, "totp_required": !mfa_ok, "step_up_until": step_up_until })))
 }
 
 #[derive(Deserialize, Default)]
@@ -338,11 +348,40 @@ async fn totp_verify(State(st): State<AppState>, a: AdminUser, jar: CookieJar, J
     // Other sessions predate MFA: revoke them; this one becomes fully authorised.
     let token = jar.get(ADMIN_COOKIE).map(|c| auth::hash_token(c.value())).unwrap_or_default();
     sqlx::query("DELETE FROM admin_sessions WHERE admin_id = $1 AND token_hash <> $2").bind(a.id).bind(&token).execute(&mut *tx).await?;
-    sqlx::query("UPDATE admin_sessions SET mfa_ok = true WHERE token_hash = $1").bind(&token).execute(&mut *tx).await?;
+    sqlx::query("UPDATE admin_sessions SET mfa_ok = true, mfa_at = now() WHERE token_hash = $1").bind(&token).execute(&mut *tx).await?;
     audit::record(&mut tx, &a.ctx(), if had { "admin.totp_reenrolled" } else { "admin.totp_enabled" }, "admin",
         Some(a.id.to_string()), None, None).await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true, "totp_enabled": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepUp {
+    code: String,
+}
+
+/// S21 step-up: a fresh TOTP code re-arms this session for sensitive actions for 12 h.
+async fn step_up(State(st): State<AppState>, a: AdminUser, Json(b): Json<StepUp>) -> AppResult<Json<Value>> {
+    st.limits.login_ip.ip(a.client.ip)?;
+    if !st.limits.login_account.check(&format!("a:{}", a.email)) {
+        return Err(AppError::TooMany);
+    }
+    let (secret,): (Option<String>,) = sqlx::query_as("SELECT totp_secret FROM admins WHERE id = $1").bind(a.id).fetch_one(&st.db).await?;
+    let Some(secret) = secret else {
+        return Err(AppError::unprocessable("totp_not_enabled", "Set up two-factor authentication first"));
+    };
+    let ok = accept_totp(&st.db, a.id, &secret, &b.code).await?;
+    let mut tx = st.db.begin().await?;
+    if ok {
+        sqlx::query("UPDATE admin_sessions SET mfa_at = now() WHERE token_hash = $1").bind(&a.session).execute(&mut *tx).await?;
+    }
+    audit::record(&mut tx, &a.ctx(), if ok { "admin.step_up" } else { "admin.step_up_failed" }, "admin", Some(a.id.to_string()), None, None).await?;
+    tx.commit().await?;
+    if !ok {
+        return Err(AppError::unprocessable("invalid_code", "That code didn't match (codes work once)"));
+    }
+    Ok(Json(json!({ "ok": true, "valid_hours": auth::STEP_UP_HOURS })))
 }
 
 // ── audit ──────────────────────────────────────────────────────
@@ -416,7 +455,7 @@ fn audit_query<'a>(q: &'a AuditQ, select: &str) -> QueryBuilder<'a, sqlx::Postgr
 const AUDIT_COLS: &str = "id, at, actor_type, actor_id, actor_email, action, entity_type, entity_id, before, after, host(ip) AS ip, user_agent";
 
 async fn audit_list(State(st): State<AppState>, a: AdminUser, Query(q): Query<AuditQ>) -> AppResult<Json<Value>> {
-    a.require(&[])?; // owner only
+    a.require_super()?;
     let per = q.per_page.unwrap_or(50).clamp(1, 100);
     let page = q.page.unwrap_or(1).max(1);
     let (total,): (i64,) = audit_query(&q, "count(*)").build_query_as().fetch_one(&st.db).await?;
@@ -455,7 +494,7 @@ pub fn csv_response(filename: &str, body: String) -> Response {
 }
 
 async fn audit_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<AuditQ>) -> AppResult<Response> {
-    a.require(&[])?;
+    a.require_super()?;
     let mut tx = st.db.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *tx).await?;
     let mut qb = audit_query(&q, AUDIT_COLS);

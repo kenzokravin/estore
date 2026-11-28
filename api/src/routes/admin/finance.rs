@@ -24,7 +24,6 @@ use crate::{
     state::AppState,
 };
 
-const FIN: &[&str] = &["finance"];
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -108,7 +107,7 @@ async fn pnl_for(conn: &mut PgConnection, start: DateTime<Utc>, end: DateTime<Ut
 }
 
 async fn pnl(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (from, to, start, end) = bounds(q.from, q.to);
     let len = end - start;
     let (pstart, pend) = (start - len, start);
@@ -145,7 +144,7 @@ async fn pnl(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) 
 // ── unit economics ─────────────────────────────────────────────
 
 async fn unit_economics(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (_, _, start, end) = bounds(q.from, q.to);
     let mut tx = report_tx(&st).await?;
     let p = pnl_for(&mut tx, start, end).await?;
@@ -216,7 +215,7 @@ async fn unit_economics(State(st): State<AppState>, a: AdminUser, Query(q): Quer
 // ── SKU profitability ──────────────────────────────────────────
 
 async fn sku(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (_, _, start, end) = bounds(q.from, q.to);
     let mut tx = report_tx(&st).await?;
     let rows: Vec<(Uuid, String, String, Value, i64, i64, i64, i64, i64)> = sqlx::query_as(&format!(
@@ -317,7 +316,7 @@ async fn gst_data(st: &AppState, quarter: Option<&str>) -> AppResult<Value> {
 }
 
 async fn gst(State(st): State<AppState>, a: AdminUser, Query(q): Query<QuarterQ>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     Ok(Json(gst_data(&st, q.quarter.as_deref()).await?))
 }
 
@@ -335,7 +334,7 @@ fn csv_rows(header: &str, rows: impl IntoIterator<Item = Vec<String>>) -> String
 }
 
 async fn gst_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<QuarterQ>) -> AppResult<Response> {
-    a.require(FIN)?;
+    a.require_super()?;
     let d = gst_data(&st, q.quarter.as_deref()).await?;
     let mut rows: Vec<Vec<String>> = d["lines"]
         .as_array()
@@ -360,7 +359,7 @@ async fn gst_csv(State(st): State<AppState>, a: AdminUser, Query(q): Query<Quart
 // ── reconciliation ─────────────────────────────────────────────
 
 async fn reconciliation(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (_, _, start, end) = bounds(q.from, q.to);
     let mut tx = report_tx(&st).await?;
     // Card orders vs Stripe charge balance txns. AUD orders must match exactly; FX orders within 3 %.
@@ -428,7 +427,7 @@ async fn reconciliation(State(st): State<AppState>, a: AdminUser, Query(q): Quer
 }
 
 async fn payout(State(st): State<AppState>, a: AdminUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (amount, arrival, status): (i64, Option<NaiveDate>, String) =
         sqlx::query_as("SELECT amount, arrival_date, status FROM payouts WHERE id = $1").bind(&id).fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
     let txns: Vec<(String, String, i64, i64, i64, Option<i64>, DateTime<Utc>)> = sqlx::query_as(
@@ -445,7 +444,7 @@ async fn payout(State(st): State<AppState>, a: AdminUser, Path(id): Path<String>
 }
 
 async fn disputes(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let rows: Vec<(String, Option<i64>, i64, Option<String>, String, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT d.id, o.number, COALESCE(d.amount_aud, CASE WHEN upper(d.currency) = 'AUD' THEN d.amount END, 0)::bigint, d.reason, d.status, d.evidence_due_by, d.created FROM disputes d
          LEFT JOIN orders o ON o.id = d.order_id
@@ -461,7 +460,7 @@ async fn disputes(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Va
 // ── exports ────────────────────────────────────────────────────
 
 async fn export(State(st): State<AppState>, a: AdminUser, Path(kind): Path<String>, Query(q): Query<RangeQ>) -> AppResult<Response> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (from, to, start, end) = bounds(q.from, q.to);
     let mut tx = report_tx(&st).await?;
     let out = match kind.as_str() {
@@ -601,7 +600,7 @@ pub async fn post_expense(conn: &mut PgConnection, id: Uuid, v: &Value, sign: i6
 }
 
 async fn list_expenses(State(st): State<AppState>, a: AdminUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let (_, _, start, end) = bounds(q.from, q.to);
     let rows: Vec<(Value, i64)> = sqlx::query_as(&format!(
         "SELECT {EXPENSE_JSON}, amount_aud FROM expenses WHERE date >= $1::date AND date < $2::date
@@ -617,13 +616,13 @@ async fn list_expenses(State(st): State<AppState>, a: AdminUser, Query(q): Query
 }
 
 async fn get_expense(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(expense_json(&mut c, id).await?))
 }
 
 async fn create_expense(State(st): State<AppState>, a: AdminUser, Json(e): Json<ExpenseIn>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     check_expense(&e)?;
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as(
@@ -655,7 +654,7 @@ async fn create_expense(State(st): State<AppState>, a: AdminUser, Json(e): Json<
 }
 
 async fn update_expense(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(e): Json<ExpenseIn>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     check_expense(&e)?;
     let mut tx = st.db.begin().await?;
     let before = expense_json(&mut tx, id).await?;
@@ -686,7 +685,7 @@ async fn update_expense(State(st): State<AppState>, a: AdminUser, Path(id): Path
 }
 
 async fn delete_expense(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let mut tx = st.db.begin().await?;
     let before = expense_json(&mut tx, id).await?;
     post_expense(&mut tx, id, &before, -1, "Expense deleted (reversal)").await?;
@@ -697,7 +696,7 @@ async fn delete_expense(State(st): State<AppState>, a: AdminUser, Path(id): Path
 }
 
 async fn categories(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(FIN)?;
+    a.require_super()?;
     let rows: Vec<(String,)> = sqlx::query_as("SELECT name FROM expense_categories ORDER BY sort, name").fetch_all(&st.db).await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
 }

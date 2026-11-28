@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/affiliate/apply", post(affiliate_apply))
         .route("/affiliates/apply", post(affiliate_apply))
         .route("/affiliate/me", get(affiliate_me))
+        .route("/affiliate/socials", axum::routing::put(affiliate_socials))
 }
 
 // ── operators ──────────────────────────────────────────────────
@@ -360,6 +361,14 @@ struct AffApply {
     email: String,
     code: Option<String>,
     socials: Option<Value>,
+    /// Flat form fields (FINANCE 30); merged into `socials`.
+    instagram: Option<String>,
+    tiktok: Option<String>,
+    youtube: Option<String>,
+    facebook: Option<String>,
+    x: Option<String>,
+    website: Option<String>,
+    /// Legacy single-platform fields.
     platform: Option<String>,
     handle: Option<String>,
     audience: Option<String>,
@@ -397,6 +406,23 @@ async fn affiliate_apply(
     if wanted.len() < 3 {
         return Err(AppError::bad("invalid_code", "Code must be at least 3 letters or numbers"));
     }
+    let mut raw = b.socials.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
+    for (k, v) in [("instagram", &b.instagram), ("tiktok", &b.tiktok), ("youtube", &b.youtube), ("facebook", &b.facebook), ("x", &b.x), ("website", &b.website)] {
+        if let Some(v) = v.as_deref().filter(|s| !s.trim().is_empty()) {
+            raw[k] = json!(v);
+        }
+    }
+    if let (Some(p), Some(h)) = (b.platform.as_deref(), b.handle.as_deref().filter(|s| !s.trim().is_empty())) {
+        let key = if p == "blog" || p == "other" { "website" } else { p };
+        if crate::socials::PLATFORMS.contains(&key) && raw.get(key).is_none() {
+            raw[key] = json!(h);
+        }
+    }
+    let socials = crate::socials::normalize(&raw)?;
+    if !crate::socials::has_link(&socials) {
+        return Err(AppError::unprocessable("socials_required", "Add at least one social profile or website"));
+    }
+    let application = json!({ "audience": b.audience, "message": b.message.as_deref().map(|m| m.chars().take(2000).collect::<String>()) });
     let taken: Option<(Uuid,)> = sqlx::query_as(
         "SELECT id FROM affiliates WHERE code = $1 UNION SELECT id FROM discount_codes WHERE code = $1",
     )
@@ -408,15 +434,14 @@ async fn affiliate_apply(
     }
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO affiliates (customer_id, name, email, code, socials, apply_ip) VALUES ($1,$2,$3,$4,$5,$6::inet) RETURNING id",
+        "INSERT INTO affiliates (customer_id, name, email, code, socials, application, apply_ip) VALUES ($1,$2,$3,$4,$5,$6,$7::inet) RETURNING id",
     )
     .bind(c.as_ref().map(|c| c.id))
     .bind(b.name.trim())
     .bind(&email)
     .bind(&wanted)
-    .bind(b.socials.clone().unwrap_or_else(|| json!({
-        "platform": b.platform, "handle": b.handle, "audience": b.audience, "message": b.message
-    })))
+    .bind(&socials)
+    .bind(&application)
     .bind(client.ip.map(|i| i.to_string()))
     .fetch_one(&mut *tx)
     .await?;
@@ -428,8 +453,8 @@ async fn affiliate_apply(
 }
 
 async fn affiliate_me(State(st): State<AppState>, c: Customer) -> AppResult<Json<Value>> {
-    let a: (Uuid, String, String, i32, i32, i64) = sqlx::query_as(
-        "SELECT id, code, status, buyer_discount_pct, commission_pct, clicks FROM affiliates
+    let a: (Uuid, String, String, i32, i32, i64, Value) = sqlx::query_as(
+        "SELECT id, code, status, buyer_discount_pct, commission_pct, clicks, socials FROM affiliates
          WHERE customer_id = $1 OR (lower(email) = lower($2) AND $3) LIMIT 1",
     )
     .bind(c.id)
@@ -469,6 +494,7 @@ async fn affiliate_me(State(st): State<AppState>, c: Customer) -> AppResult<Json
     Ok(Json(json!({
         "discount_percent": a.3, "commission_percent": a.4, "revenue": Money::new(revenue, money::BASE),
         "pending": by("held"), "payable": by("payable"), "paid": by("paid"),
+        "socials": a.6,
         "code": a.1, "status": a.2, "buyer_discount_pct": a.3, "commission_pct": a.4, "clicks": a.5, "orders": orders,
         "link": format!("{}/?ref={}", st.cfg.site_url, a.1),
         "earnings": { "held": by("held"), "payable": by("payable"), "paid": by("paid"), "reversed": by("reversed") },
@@ -477,4 +503,35 @@ async fn affiliate_me(State(st): State<AppState>, c: Customer) -> AppResult<Json
             "period": p.2.format("%b %Y").to_string(), "amount": Money::new(p.0, money::BASE), "reference": p.1, "paid_at": p.2
         })).collect::<Vec<_>>(),
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SocialsIn {
+    socials: Value,
+}
+
+/// FINANCE 30: the affiliate edits their own socials from the dashboard.
+async fn affiliate_socials(State(st): State<AppState>, c: Customer, Json(b): Json<SocialsIn>) -> AppResult<Json<Value>> {
+    st.limits.forms.ip(c.client.ip)?;
+    let socials = crate::socials::normalize(&b.socials)?;
+    if !crate::socials::has_link(&socials) {
+        return Err(AppError::unprocessable("socials_required", "Keep at least one social profile or website"));
+    }
+    let verified = crate::routes::account::verified(&st, &c).await?;
+    let mut tx = st.db.begin().await?;
+    let row: Option<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, socials FROM affiliates WHERE customer_id = $1 OR (lower(email) = lower($2) AND $3) LIMIT 1 FOR UPDATE",
+    )
+    .bind(c.id)
+    .bind(&c.email)
+    .bind(verified)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (id, before) = row.ok_or(AppError::NotFound)?;
+    sqlx::query("UPDATE affiliates SET socials = $2 WHERE id = $1").bind(id).bind(&socials).execute(&mut *tx).await?;
+    audit::record(&mut tx, &c.ctx(), "affiliate.socials_update", "affiliate", Some(id.to_string()), Some(json!({"socials": before})),
+        Some(json!({"socials": socials}))).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "ok": true, "socials": socials })))
 }

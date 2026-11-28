@@ -24,7 +24,6 @@ use crate::{
     state::AppState,
 };
 
-const EDIT: &[&str] = &["editor"];
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -112,7 +111,7 @@ fn post_detail(v: Value) -> Value {
 }
 
 async fn list_posts(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(
         "SELECT jsonb_build_object('id', id, 'slug', slug, 'title', title, 'status', status, 'published_at', published_at,
                 'tags', tags, 'author', author, 'updated_at', updated_at, 'cover', cover)
@@ -133,13 +132,13 @@ async fn list_posts(State(st): State<AppState>, a: AdminUser, Query(q): Query<Pa
 }
 
 async fn get_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     Ok(Json(post_detail(snapshot(&mut c, "posts", id).await?)))
 }
 
 async fn upsert_post(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: PostIn) -> AppResult<Value> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     // "scheduled" = published with a future date.
     if p.status == "scheduled" {
         if p.published_at.is_none_or(|d| d <= Utc::now()) {
@@ -215,7 +214,7 @@ async fn update_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uu
 }
 
 async fn delete_post(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let before = snapshot(&mut tx, "posts", id).await?;
     sqlx::query("DELETE FROM posts WHERE id = $1").bind(id).execute(&mut *tx).await?;
@@ -264,7 +263,7 @@ fn page_out(mut v: Value) -> Value {
 }
 
 async fn list_pages(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let rows: Vec<(Value,)> = sqlx::query_as(
         "SELECT jsonb_build_object('id', id, 'slug', slug, 'title', title, 'updated_at', updated_at) FROM pages ORDER BY slug",
     )
@@ -274,14 +273,14 @@ async fn list_pages(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<
 }
 
 async fn get_page(State(st): State<AppState>, a: AdminUser, Path(key): Path<String>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut c = st.db.acquire().await?;
     let id = page_id(&mut c, &key).await?.ok_or(AppError::NotFound)?;
     Ok(Json(page_out(snapshot(&mut c, "pages", id).await?)))
 }
 
 async fn upsert_page(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: PageIn) -> AppResult<Value> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     if let Some(seo) = p.seo.take() {
         p.seo_title = seo.title.filter(|s| !s.trim().is_empty());
         p.seo_description = seo.description.filter(|s| !s.trim().is_empty());
@@ -335,7 +334,7 @@ async fn update_page(State(st): State<AppState>, a: AdminUser, Path(key): Path<S
 }
 
 async fn delete_page(State(st): State<AppState>, a: AdminUser, Path(key): Path<String>) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut tx = st.db.begin().await?;
     let id = page_id(&mut tx, &key).await?.ok_or(AppError::NotFound)?;
     let before = snapshot(&mut tx, "pages", id).await?;
@@ -441,7 +440,7 @@ async fn store(st: &AppState, key: &str, bytes: Vec<u8>, ct: &str) -> AppResult<
 
 /// Multipart `file` (+ optional `alt`) → `Image` with `srcset`. Keys are random UUIDs (no user paths).
 async fn upload(State(st): State<AppState>, a: AdminUser, mut mp: Multipart) -> AppResult<Json<Value>> {
-    a.require(EDIT)?;
+    a.require_admin()?;
     let mut file: Option<Vec<u8>> = None;
     let mut alt = String::new();
     while let Some(field) = mp.next_field().await.map_err(|e| AppError::bad("bad_upload", e.to_string()))? {

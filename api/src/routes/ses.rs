@@ -272,6 +272,16 @@ async fn suppress(st: &AppState, email: &str, reason: &'static str) -> AppResult
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    // FINANCE 60: attribute the bounce/complaint to the latest campaign send in the last 7 days.
+    sqlx::query(&format!(
+        "UPDATE campaign_sends SET {col} = COALESCE({col}, now()) WHERE id = (
+            SELECT s.id FROM campaign_sends s JOIN subscribers sb ON sb.id = s.subscriber_id
+            WHERE lower(sb.email) = $1 AND s.sent_at > now() - interval '7 days' ORDER BY s.sent_at DESC LIMIT 1)",
+        col = if reason == "bounce" { "bounced_at" } else { "complained_at" }
+    ))
+    .bind(email)
+    .execute(&mut *tx)
+    .await?;
     let custs = sqlx::query(
         "UPDATE customers SET email_suppressed_at = now(), email_suppressed_reason = $2 WHERE email = $1 AND email_suppressed_at IS NULL",
     )

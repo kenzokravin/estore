@@ -79,6 +79,7 @@ fn demo_images(slug: &str) -> Vec<Img> {
         "offshore-fishing-shirt" => vec![P3A, P3, P3B, P1, P2A],
         "breakwater-boardshorts" => vec![P2, P2A, P2B, P1, P3A],
         "harbour-stripe-shirt" => vec![P1B, P1, P1A, P1C, P2],
+        "squall-spray-jacket" => vec![P2A, P2, P1A, P3A, P2B],
         _ => vec![P2A, P3, P1, P2B, P3B],
     }
 }
@@ -87,7 +88,7 @@ fn demo_chart(slug: &str) -> Option<&'static str> {
     match slug {
         "breakwater-boardshorts" => Some("Boardshorts"),
         "drift-dry-bag" => Some("Dry Bags"),
-        "tidewater-polo" | "reefline-sun-shirt" | "offshore-fishing-shirt" | "harbour-stripe-shirt" => Some("Men's Tops"),
+        "tidewater-polo" | "reefline-sun-shirt" | "offshore-fishing-shirt" | "harbour-stripe-shirt" | "squall-spray-jacket" => Some("Men's Tops"),
         _ => None,
     }
 }
@@ -123,7 +124,7 @@ fn products() -> Vec<SeedProduct> {
             options: vec![("Size", sizes.clone()), ("Colour", vec!["White", "Navy"])],
             price_by_first: None,
             images: vec![P1, P2],
-            collections: &["coastal-essentials"],
+            collections: &["coastal-essentials", "shirts", "sailing"],
         },
         SeedProduct {
             slug: "reefline-sun-shirt",
@@ -135,7 +136,7 @@ fn products() -> Vec<SeedProduct> {
             options: vec![("Size", sizes.clone()), ("Colour", vec!["Salt", "Ocean"])],
             price_by_first: None,
             images: vec![P3, P2],
-            collections: &["offshore", "coastal-essentials"],
+            collections: &["offshore", "coastal-essentials", "shirts", "fishing"],
         },
         SeedProduct {
             slug: "offshore-fishing-shirt",
@@ -147,7 +148,7 @@ fn products() -> Vec<SeedProduct> {
             options: vec![("Size", sizes.clone()), ("Colour", vec!["Navy"])],
             price_by_first: None,
             images: vec![P3],
-            collections: &["offshore"],
+            collections: &["offshore", "shirts", "fishing"],
         },
         SeedProduct {
             slug: "breakwater-boardshorts",
@@ -159,7 +160,7 @@ fn products() -> Vec<SeedProduct> {
             options: vec![("Size", vec!["30", "32", "34", "36", "38"]), ("Colour", vec!["Star Print"])],
             price_by_first: None,
             images: vec![P2, P1],
-            collections: &["coastal-essentials"],
+            collections: &["coastal-essentials", "sailing"],
         },
         SeedProduct {
             slug: "harbour-stripe-shirt",
@@ -171,7 +172,7 @@ fn products() -> Vec<SeedProduct> {
             options: vec![("Size", sizes.clone()), ("Colour", vec!["Sky Stripe"])],
             price_by_first: None,
             images: vec![P1],
-            collections: &["coastal-essentials"],
+            collections: &["coastal-essentials", "shirts", "sailing"],
         },
         SeedProduct {
             slug: "drift-dry-bag",
@@ -183,9 +184,79 @@ fn products() -> Vec<SeedProduct> {
             options: vec![("Volume", vec!["20L", "40L"]), ("Colour", vec!["Black", "Signal Orange"])],
             price_by_first: Some(vec![5995, 7995]),
             images: vec![P2],
-            collections: &["offshore"],
+            collections: &["offshore", "equipment", "gear", "fishing"],
+        },
+        SeedProduct {
+            slug: "squall-spray-jacket",
+            title: "Squall Spray Jacket",
+            subtitle: "Lightweight 2.5-layer shell",
+            desc: "<p>A packable spray shell for the afternoon southerly. Taped seams, a peaked hood that turns with your head and a high collar keep spray off; underarm vents stop it boiling up when you're winching.</p><p>Packs into its own chest pocket, so it lives in the dry bag until the weather turns.</p>",
+            specs: json!([{"key":"Fabric","value":"2.5-layer recycled nylon ripstop, 10k/10k"},{"key":"Seams","value":"Fully taped"},{"key":"Hood","value":"Peaked, adjustable, stows in collar"},{"key":"Features","value":"Pit zips, packs into chest pocket"},{"key":"Weight","value":"290 g (M)"},{"key":"Fit","value":"Regular, room for a mid layer"}]),
+            price: 18995, compare_at: None, featured: false, badges: &["new"],
+            options: vec![("Size", sizes.clone()), ("Colour", vec!["Storm", "Signal Orange"])],
+            price_by_first: None,
+            images: vec![P2A],
+            collections: &["outerwear", "sailing", "fishing", "gear"],
         },
     ]
+}
+
+/// Demo collections: (slug, title, description, hero). The footer and mobile menu link to these.
+fn collections() -> Vec<(&'static str, &'static str, &'static str, Img)> {
+    vec![
+        ("coastal-essentials", "Coastal Essentials", "Light, quick-dry pieces for sun, salt and the long way home.", P1),
+        ("offshore", "Offshore", "Technical sun protection and kit for days beyond the bar.", P3),
+        ("outerwear", "Outerwear", "Spray shells and layers for when the southerly comes through.", P2A),
+        ("shirts", "Shirts", "Polos, sun shirts, fishing shirts and stripes, built for salt and sun.", P1A),
+        ("fishing", "Fishing", "Vented, UPF 50+ kit for dawn starts and long days on the flats.", P3A),
+        ("sailing", "Sailing", "Deck-ready layers that move with you from the helm to the marina.", P2),
+        ("equipment", "Equipment", "Dry bags and kit that keep your gear dry aboard.", P2B),
+        ("gear", "Gear", "The hardware of a day on the water: shells, bags and the bits in between.", P3B),
+    ]
+}
+
+async fn insert_collection(tx: &mut sqlx::PgConnection, slug: &str, title: &str, desc: &str, img: &Img, sort: i32) -> anyhow::Result<Option<Uuid>> {
+    let hero = json!({"url": img.0, "alt": img.1, "width": img.2, "height": img.3, "srcset": null});
+    let id: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO collections (slug, title, description, hero, sort) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (slug) DO NOTHING RETURNING id",
+    )
+    .bind(slug)
+    .bind(title)
+    .bind(desc)
+    .bind(hero)
+    .bind(sort)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(id.map(|r| r.0))
+}
+
+/// Opening stock movements, demo landed costs (~38 % of retail) and opening ledger lines for
+/// `product` (None = every variant).
+async fn opening_stock(tx: &mut sqlx::PgConnection, product: Option<Uuid>) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO stock_movements (variant_id, qty, reason, ref_type, actor)
+         SELECT id, stock, 'initial', 'seed', 'seed' FROM variants WHERE stock <> 0 AND ($1::uuid IS NULL OR product_id = $1)",
+    )
+    .bind(product)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO variant_costs (variant_id, avg_cost_aud)
+         SELECT id, price * 38 / 100 FROM variants WHERE ($1::uuid IS NULL OR product_id = $1) ON CONFLICT DO NOTHING",
+    )
+    .bind(product)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO ledger_entries (account, debit, credit, source_type, source_id, memo)
+         SELECT 'inventory', sum(stock * price * 38 / 100), 0, 'opening', 'seed', 'Opening stock' FROM variants WHERE ($1::uuid IS NULL OR product_id = $1)
+         UNION ALL
+         SELECT 'bank', 0, sum(stock * price * 38 / 100), 'opening', 'seed', 'Opening stock' FROM variants WHERE ($1::uuid IS NULL OR product_id = $1)",
+    )
+    .bind(product)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
@@ -241,6 +312,33 @@ async fn upgrade(db: &PgPool) -> anyhow::Result<()> {
             changed.push(format!("images:{}", p.slug));
         }
     }
+    // Collections the footer / mobile menu link to. Memberships are only added to collections created
+    // here, so an admin-curated collection is never touched.
+    let (max_sort,): (Option<i32>,) = sqlx::query_as("SELECT max(sort) FROM collections").fetch_one(&mut *tx).await?;
+    let seeded = products();
+    for (i, (slug, title, desc, img)) in collections().into_iter().enumerate() {
+        if let Some(cid) = insert_collection(&mut tx, slug, title, desc, &img, max_sort.unwrap_or(0) + 1 + i as i32).await? {
+            let members: Vec<String> = seeded.iter().filter(|p| p.collections.contains(&slug)).map(|p| p.slug.to_string()).collect();
+            sqlx::query(
+                "INSERT INTO collection_products (collection_id, product_id, position)
+                 SELECT $1, p.id, p.sort FROM products p WHERE p.slug = ANY($2) ON CONFLICT DO NOTHING",
+            )
+            .bind(cid)
+            .bind(&members)
+            .execute(&mut *tx)
+            .await?;
+            changed.push(format!("collection:{slug}"));
+        }
+    }
+    // Demo products added after the first seed (e.g. the outerwear jacket), only if the slug is free.
+    for (pi, p) in seeded.iter().enumerate() {
+        let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM products WHERE slug = $1").bind(p.slug).fetch_optional(&mut *tx).await?;
+        if exists.is_none() {
+            let pid = insert_product(&mut tx, pi, p).await?;
+            opening_stock(&mut tx, Some(pid)).await?;
+            changed.push(format!("product:{}", p.slug));
+        }
+    }
     let r = sqlx::query("UPDATE pages SET title = $1, body_html = $2, updated_at = now() WHERE slug = 'terms' AND body_html = $3")
         .bind(TERMS_TITLE)
         .bind(TERMS)
@@ -273,81 +371,47 @@ async fn insert_images(tx: &mut sqlx::PgConnection, pid: Uuid, imgs: &[Img]) -> 
     Ok(())
 }
 
-async fn seed_all(db: &PgPool) -> anyhow::Result<()> {
-    tracing::info!("seeding demo catalogue");
-    let mut tx = db.begin().await?;
-    let mut chart_ids = std::collections::HashMap::new();
-    for (name, data) in size_charts() {
-        let (id,): (Uuid,) = sqlx::query_as("INSERT INTO size_charts (name, data) VALUES ($1,$2) RETURNING id")
+/// Product + options + variants + images + collection memberships (charts/collections by name/slug).
+async fn insert_product(tx: &mut sqlx::PgConnection, pi: usize, p: &SeedProduct) -> anyhow::Result<Uuid> {
+    let (pid,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO products (slug, title, subtitle, description_html, specs, status, featured, badges, sort, size_chart_id)
+         VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,(SELECT id FROM size_charts WHERE lower(name) = lower($9))) RETURNING id",
+    )
+    .bind(p.slug)
+    .bind(p.title)
+    .bind(p.subtitle)
+    .bind(p.desc)
+    .bind(&p.specs)
+    .bind(p.featured)
+    .bind(p.badges.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    .bind(pi as i32)
+    .bind(demo_chart(p.slug))
+    .fetch_one(&mut *tx)
+    .await?;
+    for (i, (name, vals)) in p.options.iter().enumerate() {
+        sqlx::query("INSERT INTO product_options (product_id, name, vals, position) VALUES ($1,$2,$3,$4)")
+            .bind(pid)
             .bind(name)
-            .bind(&data)
-            .fetch_one(&mut *tx)
-            .await?;
-        chart_ids.insert(name, id);
-    }
-
-    let mut coll_ids = std::collections::HashMap::new();
-    for (i, (slug, title, desc, img)) in [
-        ("coastal-essentials", "Coastal Essentials", "Light, quick-dry pieces for sun, salt and the long way home.", P1),
-        ("offshore", "Offshore", "Technical sun protection and kit for days beyond the bar.", P3),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let hero = json!({"url": img.0, "alt": img.1, "width": img.2, "height": img.3, "srcset": null});
-        let (id,): (Uuid,) = sqlx::query_as("INSERT INTO collections (slug, title, description, hero, sort) VALUES ($1,$2,$3,$4,$5) RETURNING id")
-            .bind(slug)
-            .bind(title)
-            .bind(desc)
-            .bind(hero)
+            .bind(vals.iter().map(|s| s.to_string()).collect::<Vec<_>>())
             .bind(i as i32)
-            .fetch_one(&mut *tx)
+            .execute(&mut *tx)
             .await?;
-        coll_ids.insert(slug, id);
     }
-
-    for (pi, p) in products().into_iter().enumerate() {
-        let (pid,): (Uuid,) = sqlx::query_as(
-            "INSERT INTO products (slug, title, subtitle, description_html, specs, status, featured, badges, sort, size_chart_id)
-             VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9) RETURNING id",
-        )
-        .bind(p.slug)
-        .bind(p.title)
-        .bind(p.subtitle)
-        .bind(p.desc)
-        .bind(&p.specs)
-        .bind(p.featured)
-        .bind(p.badges.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-        .bind(pi as i32)
-        .bind(demo_chart(p.slug).and_then(|c| chart_ids.get(c).copied()))
-        .fetch_one(&mut *tx)
-        .await?;
-        for (i, (name, vals)) in p.options.iter().enumerate() {
-            sqlx::query("INSERT INTO product_options (product_id, name, vals, position) VALUES ($1,$2,$3,$4)")
-                .bind(pid)
-                .bind(name)
-                .bind(vals.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-                .bind(i as i32)
-                .execute(&mut *tx)
-                .await?;
-        }
-        let (n1, v1) = &p.options[0];
-        let (n2, v2) = &p.options[1];
-        let mut pos = 0;
-        for (i, a) in v1.iter().enumerate() {
-            for b in v2 {
-                let sku = format!(
-                    "SS-{}-{}-{}",
-                    p.slug.split('-').map(|w| w[..1].to_ascii_uppercase()).collect::<String>(),
-                    a.replace(' ', "").to_ascii_uppercase(),
-                    b.split(' ').map(|w| w[..1].to_ascii_uppercase()).collect::<String>()
-                );
-                let price = p.price_by_first.as_ref().map(|v| v[i]).unwrap_or(p.price);
-                let compare = p.compare_at.map(|c| c + (price - p.price));
-                let stock = 3 + ((pos * 7 + pi * 5) % 23) as i32;
-                sqlx::query(
-                    "INSERT INTO variants (product_id, sku, options, price, compare_at, stock, position) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-                )
+    let (n1, v1) = &p.options[0];
+    let (n2, v2) = &p.options[1];
+    let mut pos = 0;
+    for (i, a) in v1.iter().enumerate() {
+        for b in v2 {
+            let sku = format!(
+                "SS-{}-{}-{}",
+                p.slug.split('-').map(|w| w[..1].to_ascii_uppercase()).collect::<String>(),
+                a.replace(' ', "").to_ascii_uppercase(),
+                b.split(' ').map(|w| w[..1].to_ascii_uppercase()).collect::<String>()
+            );
+            let price = p.price_by_first.as_ref().map(|v| v[i]).unwrap_or(p.price);
+            let compare = p.compare_at.map(|c| c + (price - p.price));
+            let stock = 3 + ((pos * 7 + pi * 5) % 23) as i32;
+            sqlx::query("INSERT INTO variants (product_id, sku, options, price, compare_at, stock, position) VALUES ($1,$2,$3,$4,$5,$6,$7)")
                 .bind(pid)
                 .bind(&sku)
                 .bind(json!({ *n1: a, *n2: b }))
@@ -357,34 +421,38 @@ async fn seed_all(db: &PgPool) -> anyhow::Result<()> {
                 .bind(pos as i32)
                 .execute(&mut *tx)
                 .await?;
-                pos += 1;
-            }
-        }
-        insert_images(&mut tx, pid, &demo_images(p.slug)).await?;
-        for c in p.collections {
-            sqlx::query("INSERT INTO collection_products (collection_id, product_id, position) VALUES ($1,$2,$3)")
-                .bind(coll_ids[c])
-                .bind(pid)
-                .bind(pi as i32)
-                .execute(&mut *tx)
-                .await?;
+            pos += 1;
         }
     }
+    insert_images(tx, pid, &demo_images(p.slug)).await?;
+    for c in p.collections {
+        sqlx::query(
+            "INSERT INTO collection_products (collection_id, product_id, position)
+             SELECT id, $2, $3 FROM collections WHERE slug = $1 ON CONFLICT DO NOTHING",
+        )
+        .bind(c)
+        .bind(pid)
+        .bind(pi as i32)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(pid)
+}
 
-    // Opening stock + demo landed costs (~38 % of retail) so finance/loss-check have data.
-    sqlx::query("INSERT INTO stock_movements (variant_id, qty, reason, ref_type, actor) SELECT id, stock, 'initial', 'seed', 'seed' FROM variants WHERE stock <> 0")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO variant_costs (variant_id, avg_cost_aud) SELECT id, price * 38 / 100 FROM variants ON CONFLICT DO NOTHING")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO ledger_entries (account, debit, credit, source_type, source_id, memo)
-         SELECT 'inventory', sum(stock * price * 38 / 100), 0, 'opening', 'seed', 'Opening stock' FROM variants
-         UNION ALL SELECT 'bank', 0, sum(stock * price * 38 / 100), 'opening', 'seed', 'Opening stock' FROM variants",
-    )
-    .execute(&mut *tx)
-    .await?;
+async fn seed_all(db: &PgPool) -> anyhow::Result<()> {
+    tracing::info!("seeding demo catalogue");
+    let mut tx = db.begin().await?;
+    for (name, data) in size_charts() {
+        sqlx::query("INSERT INTO size_charts (name, data) VALUES ($1,$2)").bind(name).bind(&data).execute(&mut *tx).await?;
+    }
+    for (i, (slug, title, desc, img)) in collections().into_iter().enumerate() {
+        insert_collection(&mut tx, slug, title, desc, &img, i as i32).await?;
+    }
+    for (pi, p) in products().iter().enumerate() {
+        insert_product(&mut tx, pi, p).await?;
+    }
+    // Opening stock + demo landed costs so finance/loss-check have data.
+    opening_stock(&mut tx, None).await?;
 
     // JPY override example: a clean ¥ price on the polo.
     sqlx::query(
