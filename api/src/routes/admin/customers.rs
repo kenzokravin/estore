@@ -61,7 +61,13 @@ struct ListQ {
     page: Option<i64>,
 }
 
-type ListRow = (Uuid, String, Option<String>, i64, i64, Option<DateTime<Utc>>, Option<String>, Option<String>, bool, i64);
+/// `segment=Champions,At Risk` → known segment names only; `None` = no filter.
+fn segments(raw: Option<&str>) -> Option<Vec<String>> {
+    let v: Vec<String> = raw?.split(',').map(str::trim).filter(|s| SEGMENTS.contains(s)).map(String::from).collect();
+    (!v.is_empty()).then_some(v)
+}
+
+type ListRow =(Uuid, String, Option<String>, i64, i64, Option<DateTime<Utc>>, Option<String>, Option<String>, bool, i64);
 
 async fn rows(conn: &mut sqlx::PgConnection, q: &ListQ, limit: i64, offset: i64) -> AppResult<Vec<ListRow>> {
     let like = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('%', "")));
@@ -71,13 +77,13 @@ async fn rows(conn: &mut sqlx::PgConnection, q: &ListQ, limit: i64, offset: i64)
                 rfm.first_channel, rfm.segment, (s.status = 'confirmed') IS TRUE, count(*) OVER ()
          FROM customers cu LEFT JOIN rfm ON rfm.customer_id = cu.id LEFT JOIN subscribers s ON s.email = cu.email
          WHERE ($1::text IS NULL OR cu.email ILIKE $1 OR cu.name ILIKE $1)
-           AND ($2::text IS NULL OR rfm.segment = $2)
+           AND ($2::text[] IS NULL OR rfm.segment = ANY($2))
            AND ($3::text IS NULL OR rfm.first_channel = $3)
            AND ($4::bool IS NULL OR ((s.status = 'confirmed') IS TRUE) = $4)
          ORDER BY rfm.ltv_aud DESC NULLS LAST, cu.created_at DESC LIMIT $5 OFFSET $6"
     ))
     .bind(like)
-    .bind(q.segment.as_deref().filter(|s| !s.is_empty()))
+    .bind(segments(q.segment.as_deref()))
     .bind(q.channel.as_deref().filter(|s| !s.is_empty()))
     .bind(q.newsletter)
     .bind(limit)

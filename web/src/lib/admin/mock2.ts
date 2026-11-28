@@ -275,7 +275,7 @@ export const MOCK2: Route[] = [
 	[/^\/customers/, (_m, q) => {
 		const seg = q.get('segment');
 		let items = seq(24, (i) => ({ id: `c${i}`, email: `customer${i}@example.com`, name: ['Sam Reef', 'Alex Tide', 'Jordan Swell', 'Casey Bay', 'Riley Shore', 'Morgan Cove'][i % 6] + (i > 5 ? ` ${i}` : ''), orders: [6, 4, 1, 2, 3, 1, 8, 1][i % 8], ltv_aud: [61960, 34100, 8995, 15990, 22400, 6995, 92000, 11990][i % 8], last_order_at: ago([4, 30, 2, 160, 220, 400, 12, 9][i % 8]), first_channel: CHANNELS[i % CHANNELS.length], segment: SEGMENTS[[0, 1, 3, 4, 5, 6, 0, 2][i % 8]], newsletter: i % 3 !== 2 }));
-		if (seg) items = items.filter((c) => c.segment === seg);
+		if (seg) items = items.filter((c) => seg.split(',').includes(c.segment));
 		return { items, total: items.length, segments: SEGMENTS.map((s, i) => ({ segment: s, count: [42, 88, 131, 204, 57, 19, 163][i] })) };
 	}],
 	// ---------- partners ----------

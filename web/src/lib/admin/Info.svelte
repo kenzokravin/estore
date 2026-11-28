@@ -8,7 +8,8 @@
 	import { onDestroy, tick } from 'svelte';
 	import { GLOSSARY, type Term } from './glossary';
 
-	let { term }: { term: Term } = $props();
+	/** `more`: extra terms listed under the main one (e.g. every RFM segment in one popover). */
+	let { term, more = [] }: { term: Term; more?: Term[] } = $props();
 
 	const entry = $derived(GLOSSARY[term]);
 	const id = `info-${++seq}`;
@@ -152,6 +153,7 @@
 			bind:this={tip}
 			{id}
 			class="tip {placement}"
+			class:wide={more.length > 0}
 			class:open
 			class:shown
 			role="tooltip"
@@ -163,6 +165,15 @@
 			<strong>{entry.label}</strong>
 			<span class="def">{entry.definition}</span>
 			{#if entry.formula}<span class="f">{entry.formula}</span>{/if}
+			{#if more.length}
+				<dl class="more">
+					{#each more as t (t)}
+						{@const m = GLOSSARY[t]}
+						<dt>{m.label}{#if m.formula}<span class="mf">{m.formula}</span>{/if}</dt>
+						<dd>{m.definition}</dd>
+					{/each}
+				</dl>
+			{/if}
 		</span>
 	</span>
 {/if}
@@ -224,6 +235,38 @@
 		transition:
 			opacity var(--dur-fast, 150ms) var(--ease, ease),
 			translate var(--dur-fast, 150ms) var(--ease, ease);
+	}
+	.tip.wide {
+		max-width: min(380px, calc(100vw - 16px));
+	}
+	.more {
+		margin: 6px 0 0;
+		padding-top: 8px;
+		border-top: 1px solid var(--grey-3);
+		display: grid;
+		gap: 2px;
+	}
+	.more dt {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		font-weight: 600;
+		margin-top: 6px;
+	}
+	.more dt:first-child {
+		margin-top: 0;
+	}
+	.mf {
+		font-weight: 400;
+		font-size: 11px;
+		color: var(--grey-2);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.more dd {
+		margin: 0;
+		color: #3a3a38;
+		font-size: 12px;
 	}
 	.tip.above {
 		translate: 0 -2px;

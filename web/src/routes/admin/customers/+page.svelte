@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Info from '$lib/admin/Info.svelte';
+	import MultiSelect from '$lib/admin/MultiSelect.svelte';
 	import { SEGMENT_TERM } from '$lib/admin/glossary';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
@@ -13,7 +14,9 @@
 	let total = $state(0);
 	let segments = $state<{ segment: string; count: number }[]>([]);
 	let q = $state('');
-	let segment = $state('');
+	let segs = $state<string[]>([]);
+	const segment = $derived(segs.join(','));
+	const segTerms = $derived(segments.map((s) => SEGMENT_TERM[s.segment]).filter(Boolean));
 	let channel = $state('');
 	let nl = $state('');
 	let pg = $state(1);
@@ -23,7 +26,7 @@
 		load<{ items: Row[]; total: number; segments: typeof segments }>(`/customers${qs({ q, segment, channel, newsletter: nl, page: pg })}`, data.demo)
 			.then((r) => {
 				const t = q.toLowerCase();
-				rows = r.items.filter((c) => (!t || c.email.includes(t) || (c.name ?? '').toLowerCase().includes(t)) && (!channel || c.first_channel === channel) && (!nl || String(c.newsletter) === nl));
+				rows = r.items.filter((c) => (!segs.length || segs.includes(c.segment)) && (!t || c.email.includes(t) || (c.name ?? '').toLowerCase().includes(t)) && (!channel || c.first_channel === channel) && (!nl || String(c.newsletter) === nl));
 				total = r.total;
 				segments = r.segments;
 			})
@@ -37,14 +40,12 @@
 		<div class="actions"><a class="btn ghost a-btn" href="/api/admin/customers.csv{qs({ segment })}">Export CSV</a></div>
 	</header>
 
-	<div class="chips">
-		<button class:on={!segment} onclick={() => ((segment = ''), (pg = 1))}>All</button>
-		{#each segments as s (s.segment)}
-			<span class="chip"><button class:on={segment === s.segment} onclick={() => ((segment = s.segment), (pg = 1))}>{s.segment}<span class="n">{num(s.count)}</span></button>{#if SEGMENT_TERM[s.segment]}<Info term={SEGMENT_TERM[s.segment]} />{/if}</span>
-		{/each}
-	</div>
 	<div class="a-filters">
 		<label class="field"><span>Search</span><input bind:value={q} placeholder="Email or name" /></label>
+		<div class="field">
+			<span>Segment<Info term="rfm" more={segTerms} /></span>
+			<MultiSelect label="Segment" placeholder="All Segments" bind:selected={() => segs, (v) => ((segs = v), (pg = 1))} options={segments.map((s) => ({ value: s.segment, count: s.count }))} />
+		</div>
 		<label class="field">
 			<span>First Channel<Info term="first_touch" /></span>
 			<select bind:value={channel}><option value="">All</option>{#each ['Instagram', 'Organic Search', 'TikTok', 'AI Assistant', 'Agentic', 'Affiliate', 'Newsletter', 'Direct'] as c (c)}<option>{c}</option>{/each}</select>
@@ -53,7 +54,7 @@
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	<table class="a-table">
-		<thead><tr><th>Customer</th><th>Segment<Info term="rfm" /></th><th class="r">Orders</th><th class="r">LTV<Info term="customer_ltv" /></th><th>Last Order</th><th>First Channel<Info term="first_touch" /></th><th>Newsletter</th></tr></thead>
+		<thead><tr><th>Customer</th><th>Segment</th><th class="r">Orders</th><th class="r">LTV<Info term="customer_ltv" /></th><th>Last Order</th><th>First Channel<Info term="first_touch" /></th><th>Newsletter</th></tr></thead>
 		<tbody>
 			{#each rows as c (c.id)}
 				<tr class="click" onclick={() => goto(`/admin/customers/${c.id}`)}>
@@ -78,10 +79,6 @@
 </div>
 
 <style>
-	.chip {
-		display: inline-flex;
-		align-items: center;
-	}
 	.wide {
 		max-width: 1440px;
 	}
