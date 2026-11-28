@@ -9,9 +9,9 @@
 	--danger: #c62b0b;
 	--ok: #1f7a4d;
 
-	--font-head: 'Inter Tight Variable', 'Inter Tight', system-ui, sans-serif;
-	--font-body: 'Inter Variable', 'Inter', system-ui, sans-serif;
-	/* Sans only. --font-mono is a legacy alias (admin still references it) — resolves to Inter. */
+	--font-head: 'Poppins', system-ui, sans-serif;
+	--font-body: 'Poppins', system-ui, sans-serif;
+	/* Sans only. --font-mono is a legacy alias — resolves to Poppins. */
 	--font-mono: var(--font-body);
 
 	--dur-fast: 150ms;
