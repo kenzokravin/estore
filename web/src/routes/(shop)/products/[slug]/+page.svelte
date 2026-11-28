@@ -179,6 +179,8 @@
 					{#if addError}<p class="notice err" role="alert">{addError}</p>{/if}
 				</div>
 
+				<ProductTabs product={p} {freeShipping} stacked />
+
 				<ul class="usp label">
 					<li>Free AU shipping over {freeShipping}</li>
 					<li>30-day returns</li>
@@ -190,9 +192,6 @@
 		</aside>
 	</div>
 
-	<div class="more">
-		<ProductTabs product={p} {freeShipping} />
-	</div>
 </div>
 
 {#if data.related.length}
@@ -397,9 +396,6 @@
 	}
 	.sku {
 		margin: 0;
-	}
-	.more {
-		margin-top: clamp(48px, 6vw, 88px);
 	}
 	.rel {
 		padding-top: clamp(56px, 7vw, 104px);

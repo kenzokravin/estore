@@ -5,6 +5,9 @@
 	import Logo from './Logo.svelte';
 	import Icon from './Icon.svelte';
 	import CurrencySwitcher from './CurrencySwitcher.svelte';
+	import { MENU } from '$lib/nav';
+	import { fade, fly } from 'svelte/transition';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import type { ActiveSale } from '$lib/types';
 
 	let { currency, sale = null }: { currency: string; sale?: ActiveSale | null } = $props();
@@ -53,6 +56,22 @@
 		if (search) searchInput?.focus();
 	});
 
+	// Drawer: lock page scroll, Esc closes, focus the close button on open.
+	let closeBtn = $state<HTMLButtonElement | null>(null);
+	$effect(() => {
+		if (!menu) return;
+		const prev = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		closeBtn?.focus();
+		const onKey = (e: KeyboardEvent) => e.key === 'Escape' && (menu = false);
+		document.addEventListener('keydown', onKey);
+		return () => {
+			document.body.style.overflow = prev;
+			document.removeEventListener('keydown', onKey);
+		};
+	});
+	const dur = $derived(prefersReducedMotion.current ? 0 : 220);
+
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (!q.trim()) return;
@@ -68,8 +87,8 @@
 		</div>
 	{/if}
 	<div class="bar wrap">
-		<button class="icon menu-btn" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} onclick={() => (menu = !menu)}>
-			<Icon name={menu ? 'close' : 'menu'} size={17} />
+		<button class="icon menu-btn" aria-label="Open menu" aria-expanded={menu} aria-controls="mobile-menu" onclick={() => (menu = true)}>
+			<Icon name="menu" size={17} />
 		</button>
 
 		<a class="logo" href="/" aria-label="Southstar home"><Logo /></a>
@@ -100,12 +119,36 @@
 	{/if}
 
 	{#if menu}
-		<nav class="drawer" aria-label="Mobile">
-			{#each nav as n (n.href)}<a href={n.href} class:sale={n.sale}>{n.label}</a>{/each}
-			<a href="/account">Account</a>
-			<a href="/operators">Commercial Accounts</a>
-			<div class="drawer-cur"><span class="label">Currency</span><CurrencySwitcher value={currency} id="cur-mob" /></div>
-		</nav>
+		<button class="scrim" aria-label="Close menu" tabindex="-1" onclick={() => (menu = false)} transition:fade={{ duration: dur }}></button>
+		<div class="drawer" id="mobile-menu" role="dialog" aria-modal="true" aria-label="Menu" transition:fly={{ x: -320, duration: dur, opacity: 1 }}>
+			<div class="drawer-top">
+				<a class="logo" href="/" aria-label="Southstar home"><Logo /></a>
+				<button class="icon" bind:this={closeBtn} aria-label="Close menu" onclick={() => (menu = false)}><Icon name="close" size={17} /></button>
+			</div>
+			<form class="drawer-search" role="search" onsubmit={submit}>
+				<label class="visually-hidden" for="menu-search">Search products</label>
+				<Icon name="search" size={15} />
+				<input id="menu-search" size="1" bind:value={q} placeholder="Search Products" autocomplete="off" enterkeyhint="search" />
+			</form>
+			<nav class="drawer-body" aria-label="Mobile">
+				<div class="primary">
+					{#if sale?.live}<a href="/sale" class="sale">Sale</a>{/if}
+					<a href="/shop">Shop All</a>
+				</div>
+				{#each MENU as sec (sec.title)}
+					<section>
+						<h2 class="label">{sec.title}</h2>
+						<ul>
+							{#each sec.links as l (l.href)}<li><a href={l.href} aria-current={active(l.href) ? 'page' : undefined}>{l.label}</a></li>{/each}
+						</ul>
+					</section>
+				{/each}
+			</nav>
+			<div class="drawer-foot">
+				<a href="/account">Account</a>
+				<CurrencySwitcher value={currency} id="cur-mob" />
+			</div>
+		</div>
 	{/if}
 </header>
 
@@ -167,8 +210,7 @@
 	.nav a.active::after {
 		transform: scaleX(1);
 	}
-	.nav a.sale,
-	.drawer a.sale {
+	.nav a.sale {
 		color: var(--accent);
 	}
 	.banner {
@@ -264,27 +306,114 @@
 		background: transparent;
 		outline-offset: 4px;
 	}
+	.scrim {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+		border: 0;
+		padding: 0;
+		background: rgb(10 10 10 / 0.4);
+		cursor: pointer;
+	}
 	.drawer {
+		position: fixed;
+		inset: 0 auto 0 0;
+		z-index: 61;
+		width: min(65vw, 420px);
+		min-width: 260px;
 		display: grid;
-		padding: 8px var(--gutter) 32px;
-		border-top: var(--rule);
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto auto 1fr auto;
 		background: var(--white);
 		color: var(--ink);
+		border-right: 1px solid var(--ink);
 	}
-	.drawer a {
-		font-family: var(--font-head);
-		font-size: 28px;
-		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: -0.02em;
-		padding: 12px 0;
+	.drawer-top {
+		height: var(--header-h);
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0 4px 0 20px;
 		border-bottom: var(--rule);
 	}
-	.drawer-cur {
+	.drawer-search {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin: 12px 20px 0;
+		padding: 0 12px;
+		height: 40px;
+		border: 1px solid var(--grey-3);
+		color: var(--grey-2);
+		transition: border-color var(--dur-fast) var(--ease);
+	}
+	.drawer-search:focus-within {
+		border-color: var(--ink);
+		color: var(--ink);
+	}
+	.drawer-search input {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		border: 0;
+		outline: none;
+		background: none;
+		font: inherit;
+		font-size: 15px;
+		color: var(--ink);
+	}
+	.drawer-body {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 8px 20px 24px;
+	}
+	.primary a {
+		display: block;
+		font-family: var(--font-head);
+		font-size: 22px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: -0.01em;
+		padding: 10px 0;
+		border-bottom: var(--rule);
+	}
+	.primary a.sale {
+		color: var(--accent);
+	}
+	section {
+		padding: 16px 0 12px;
+		border-bottom: var(--rule);
+	}
+	section h2 {
+		margin: 0 0 6px;
+		color: var(--grey-2);
+	}
+	section ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	section a {
+		display: block;
+		padding: 7px 0;
+		font-size: 15px;
+		font-weight: 500;
+	}
+	section a[aria-current='page'] {
+		text-decoration: underline;
+		text-underline-offset: 4px;
+	}
+	.drawer-foot {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		padding-top: 20px;
+		gap: 12px;
+		padding: 14px 20px;
+		border-top: var(--rule);
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
 	}
 
 	@media (max-width: 900px) {

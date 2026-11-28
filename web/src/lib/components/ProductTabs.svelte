@@ -3,7 +3,8 @@
 	import SpecTable from './SpecTable.svelte';
 	import SizeChart from './SizeChart.svelte';
 
-	let { product: p, freeShipping = '$150' }: { product: Product; freeShipping?: string } = $props();
+	/** stacked: always an accordion (used in the buy column under Add To Cart). */
+	let { product: p, freeShipping = '$150', stacked = false }: { product: Product; freeShipping?: string; stacked?: boolean } = $props();
 
 	const fit = $derived(p.specs.find((s) => /^fit$/i.test(s.key))?.value ?? null);
 	const tabs = $derived(
@@ -21,7 +22,7 @@
 	let heads: HTMLButtonElement[] = $state([]);
 
 	function toggle(id: string) {
-		const desktop = matchMedia('(min-width: 901px)').matches;
+		const desktop = !stacked && matchMedia('(min-width: 901px)').matches;
 		open = open === id && !desktop ? null : id;
 	}
 
@@ -34,7 +35,7 @@
 	}
 </script>
 
-<section class="tabs" aria-label="Product Information" style:--n={tabs.length}>
+<section class="tabs" class:stacked aria-label="Product Information" style:--n={tabs.length}>
 	{#each tabs as t, i (t.id)}
 		<h2 class="head" style:--i={i + 1}>
 			<button
@@ -178,27 +179,27 @@
 	}
 
 	@media (min-width: 901px) {
-		.tabs {
+		.tabs:not(.stacked) {
 			display: grid;
 			grid-template-columns: repeat(var(--n), auto) 1fr;
 			border-top: 0;
 		}
-		.head {
+		.tabs:not(.stacked) .head {
 			grid-row: 1;
 			grid-column: var(--i);
 		}
-		.head button {
+		.tabs:not(.stacked) .head button {
 			padding: 16px 32px 14px 0;
 			border-bottom: 0;
 			color: var(--grey-2);
 			position: relative;
 			transition: color var(--dur-fast) var(--ease);
 		}
-		.head button:hover,
-		.head button[aria-expanded='true'] {
+		.tabs:not(.stacked) .head button:hover,
+		.tabs:not(.stacked) .head button[aria-expanded='true'] {
 			color: var(--ink);
 		}
-		.head button::after {
+		.tabs:not(.stacked) .head button::after {
 			content: '';
 			position: absolute;
 			left: 0;
@@ -210,32 +211,44 @@
 			transform-origin: left;
 			transition: transform var(--dur) var(--ease);
 		}
-		.head button[aria-expanded='true']::after {
+		.tabs:not(.stacked) .head button[aria-expanded='true']::after {
 			transform: scaleX(1);
 		}
-		.tabs::before {
+		.tabs:not(.stacked)::before {
 			content: '';
 			grid-row: 1;
 			grid-column: 1 / -1;
 			align-self: end;
 			border-bottom: var(--rule-ink);
 		}
-		.pm {
+		.tabs:not(.stacked) .pm {
 			display: none;
 		}
-		.panel {
+		.tabs:not(.stacked) .panel {
 			grid-row: 2;
 			grid-column: 1 / -1;
 			padding: 32px 0 8px;
 			border-bottom: 0;
 		}
-		.fit {
+		.tabs:not(.stacked) .fit {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
 			gap: 48px;
 		}
-		.ship {
+		.tabs:not(.stacked) .ship {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 			gap: 48px;
 		}
+	}
+	.stacked {
+		margin-top: 28px;
+	}
+	.stacked .head button {
+		padding: 15px 0;
+	}
+	.stacked .panel {
+		padding: 4px 0 20px;
+	}
+	.stacked .desc {
+		font-size: 15px;
 	}
 </style>

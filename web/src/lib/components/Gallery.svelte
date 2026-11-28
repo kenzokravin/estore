@@ -190,13 +190,16 @@
 		/* Only the scale animates (enter/leave). transform-origin is set inline on every
 		   pointermove and deliberately NOT transitioned, so the pan tracks the cursor 1:1. */
 		transition-property: transform;
-		transition-duration: var(--dur-slow);
-		transition-timing-function: var(--ease);
+		/* Symmetric ease-in-out so both zoom-in and zoom-out glide (≤ 300ms rule). */
+		transition-duration: 280ms;
+		transition-timing-function: cubic-bezier(0.45, 0, 0.25, 1);
+		/* Constant layer: toggling will-change with the zoom class caused a snap at start/end. */
+		will-change: transform;
+		backface-visibility: hidden;
 		pointer-events: none;
 	}
 	.stage.zoom .slide img {
 		transform: scale(2);
-		will-change: transform-origin;
 	}
 	.stage.zoom .slide[aria-hidden='true'] img {
 		transform: none;
@@ -347,6 +350,11 @@
 		}
 		.lightbox .nav {
 			display: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.slide img {
+			transition: none;
 		}
 	}
 </style>
