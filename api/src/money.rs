@@ -83,6 +83,11 @@ impl Fx {
         Ok(Self(rows.into_iter().collect()))
     }
 
+    pub async fn load_conn(conn: &mut sqlx::PgConnection) -> sqlx::Result<Self> {
+        let rows: Vec<(String, f64)> = sqlx::query_as("SELECT currency, rate FROM fx_rates").fetch_all(conn).await?;
+        Ok(Self(rows.into_iter().collect()))
+    }
+
     pub fn rate(&self, currency: &str) -> f64 {
         if currency == BASE {
             return 1.0;
@@ -150,6 +155,56 @@ pub fn resolve(
     (Money::new(p, currency), c)
 }
 
+/// A live sale applying to a variant (from `sale_variant_snapshot` ⋈ live `sales`).
+#[derive(Debug, Clone)]
+pub struct SaleRule {
+    pub sale_id: uuid::Uuid,
+    pub kind: String, // percent | fixed | set_price
+    pub value: i64,   // percent or AUD cents
+    pub block_codes: bool,
+}
+
+/// Sale price in `currency`, derived from the list price in that currency, nice-rounded (FINANCE.md #23).
+pub fn sale_amount(fx: &Fx, list: i64, kind: &str, value: i64, currency: &str) -> i64 {
+    let raw = match kind {
+        "percent" => list * (100 - value.clamp(0, 90)) / 100,
+        "fixed" => list - fx.convert_raw(value, currency),
+        _ => fx.convert_raw(value, currency),
+    }
+    .max(0);
+    let rounded = if kind == "set_price" && currency == BASE { raw } else { nice(raw, currency) };
+    rounded.min(list)
+}
+
+/// Effective price = min(list/override, operator contract, live sales). Never stacks.
+#[derive(Debug, Clone)]
+pub struct Effective {
+    pub price: i64,
+    pub compare_at: Option<i64>,
+    pub sale: Option<SaleRule>,
+}
+
+pub fn effective(
+    fx: &Fx,
+    list: i64,
+    list_compare: Option<i64>,
+    contract: Option<i64>,
+    sales: &[SaleRule],
+    currency: &str,
+) -> Effective {
+    let base = contract.map_or(list, |c| c.min(list));
+    let best_sale = sales
+        .iter()
+        .map(|s| (sale_amount(fx, list, &s.kind, s.value, currency), s))
+        .min_by_key(|(p, _)| *p)
+        .filter(|(p, _)| *p < base);
+    match best_sale {
+        Some((p, s)) => Effective { price: p, compare_at: Some(list), sale: Some(s.clone()) },
+        None if base < list => Effective { price: base, compare_at: Some(list), sale: None },
+        None => Effective { price: list, compare_at: list_compare.filter(|c| *c > list), sale: None },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +224,26 @@ mod tests {
         assert_eq!(nice(8817, "JPY"), 8800);
         assert_eq!(nice(81234, "KRW"), 81000);
         assert_eq!(nice(45012, "HKD"), 45100);
+    }
+
+    #[test]
+    fn effective_price() {
+        let fx = Fx([("USD".to_string(), 0.65)].into_iter().collect());
+        let s = |kind: &str, value| SaleRule { sale_id: uuid::Uuid::nil(), kind: kind.into(), value, block_codes: true };
+        // 20% off $89.95 → $71.95, compare-at = list.
+        let e = effective(&fx, 8995, None, None, &[s("percent", 20)], "AUD");
+        assert_eq!((e.price, e.compare_at), (7195, Some(8995)));
+        // Contract cheaper than sale → contract wins, no sale attached.
+        let e = effective(&fx, 8995, None, Some(6000), &[s("percent", 20)], "AUD");
+        assert_eq!((e.price, e.sale.is_none()), (6000, true));
+        // Lowest of two sales wins.
+        let e = effective(&fx, 10000, None, None, &[s("percent", 10), s("set_price", 5000)], "AUD");
+        assert_eq!(e.price, 5000);
+        // No sale: keep original compare-at.
+        let e = effective(&fx, 10995, Some(12995), None, &[], "AUD");
+        assert_eq!((e.price, e.compare_at), (10995, Some(12995)));
+        // USD fixed $10 off US$58.95 → 58.95 − 6.50 = 52.45 → nice 52.95.
+        assert_eq!(sale_amount(&fx, 5895, "fixed", 1000, "USD"), 5295);
     }
 
     #[test]

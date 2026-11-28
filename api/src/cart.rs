@@ -44,6 +44,20 @@ pub struct PricedLine {
     pub qty: i32,
     pub aud_unit: i64,
     pub unit: i64,
+    pub sale: Option<crate::money::SaleRule>,
+}
+
+impl PricedLine {
+    pub fn discount_line(&self) -> Line {
+        Line {
+            product_id: self.variant.product_id,
+            aud_unit: self.aud_unit,
+            unit: self.unit,
+            qty: self.qty,
+            on_sale: self.sale.is_some() || self.variant.compare_at.is_some_and(|c| c > self.variant.price),
+            code_blocked: self.sale.as_ref().is_some_and(|s| s.block_codes),
+        }
+    }
 }
 
 pub struct PricedCart {
@@ -106,6 +120,7 @@ pub async fn price_lines(
             qty: *qty,
             aud_unit: pricing.aud_unit(v),
             unit: unit.amount,
+            sale: pricing.sale_of(v),
         };
         out.push((*item_id, pl, view));
     }
@@ -142,16 +157,7 @@ pub async fn price_cart(
         .fetch_optional(db)
         .await?;
         if let Some(d) = row {
-            let lines: Vec<Line> = priced
-                .iter()
-                .map(|(_, l, _)| Line {
-                    product_id: l.variant.product_id,
-                    aud_unit: l.aud_unit,
-                    unit: l.unit,
-                    qty: l.qty,
-                    on_sale: l.variant.compare_at.is_some_and(|c| c > l.variant.price),
-                })
-                .collect();
+            let lines: Vec<Line> = priced.iter().map(|(_, l, _)| l.discount_line()).collect();
             let buyer = Buyer {
                 customer_id: customer.map(|c| c.id),
                 email: customer.map(|c| c.email.as_str()),

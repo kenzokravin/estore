@@ -13,13 +13,16 @@ mod error;
 mod fx;
 mod guard;
 mod jobs;
+mod ledger;
 mod money;
 mod orders;
+mod refunds;
 mod routes;
 mod seed;
 mod settings;
 mod sigv4;
 mod state;
+mod stock;
 mod stripe;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -93,11 +96,11 @@ async fn serve(cfg: Config, db: sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `southstar-api create-admin <email> [owner|editor|fulfilment]` — password from `ADMIN_PASSWORD` or prompt.
+/// `southstar-api create-admin <email> [owner|finance|editor|fulfilment]` — password from `ADMIN_PASSWORD` or prompt.
 async fn create_admin(db: &sqlx::PgPool, email: Option<&String>, role: Option<&String>) -> anyhow::Result<()> {
     let email = email.ok_or_else(|| anyhow::anyhow!("usage: create-admin <email> [role]"))?.trim().to_ascii_lowercase();
     let role = role.map(String::as_str).unwrap_or("owner");
-    anyhow::ensure!(["owner", "editor", "fulfilment"].contains(&role), "role must be owner, editor or fulfilment");
+    anyhow::ensure!(["owner", "finance", "editor", "fulfilment"].contains(&role), "role must be owner, finance, editor or fulfilment");
     let pw = match std::env::var("ADMIN_PASSWORD") {
         Ok(p) if !p.is_empty() => p,
         _ => {

@@ -16,7 +16,7 @@ use tower_http::{compression::CompressionLayer, services::ServeDir, trace::Trace
 use crate::{guard, state::AppState};
 
 pub fn app(state: AppState) -> Router {
-    let cached = public::router().layer(middleware::from_fn_with_state(state.clone(), guard::cache_public));
+    let cached = public::router().merge(admin::sales::public_router()).layer(middleware::from_fn_with_state(state.clone(), guard::cache_public));
     let api = Router::new()
         .merge(cached)
         .merge(cart::router())

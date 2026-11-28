@@ -125,6 +125,7 @@ async fn login(
             false
         }
     };
+    auth::login_event(&st.db, "customer", row.as_ref().map(|r| r.0), b.email.trim(), &client, ok).await;
     if !ok {
         return Err(AppError::unprocessable("invalid_credentials", "Email or password is incorrect"));
     }
@@ -188,7 +189,7 @@ struct MagicQ {
     next: Option<String>,
 }
 
-async fn magic_verify(State(st): State<AppState>, jar: CookieJar, Query(q): Query<MagicQ>) -> AppResult<(CookieJar, Redirect)> {
+async fn magic_verify(State(st): State<AppState>, client: ClientInfo, jar: CookieJar, Query(q): Query<MagicQ>) -> AppResult<(CookieJar, Redirect)> {
     let row: Option<(String,)> = sqlx::query_as(
         "UPDATE magic_links SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING email",
     )
@@ -203,6 +204,7 @@ async fn magic_verify(State(st): State<AppState>, jar: CookieJar, Query(q): Quer
     .bind(&email)
     .fetch_one(&st.db)
     .await?;
+    auth::login_event(&st.db, "customer", Some(id), &email, &client, true).await;
     let jar = start_session(&st, jar, id).await?;
     let next = q.next.filter(|n| n.starts_with('/') && !n.starts_with("//")).unwrap_or_else(|| "/account".into());
     Ok((jar, Redirect::to(&next)))
@@ -405,8 +407,22 @@ async fn request_return(State(st): State<AppState>, c: Customer, Json(b): Json<R
         .await?;
     audit::record(&mut tx, &c.ctx(), "return.request", "return", Some(id.to_string()), None,
         Some(json!({"order_id": b.order_id, "items": b.items}))).await?;
+    // Amount = Σ unit × qty for the listed order items (else the whole order).
+    let mut amount = 0i64;
+    for it in b.items.as_array().cloned().unwrap_or_default() {
+        let (Some(oi), Some(qty)) = (it["order_item_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()), it["qty"].as_i64()) else { continue };
+        let unit: Option<(i64, i32)> = sqlx::query_as("SELECT unit, qty FROM order_items WHERE id = $1 AND order_id = $2")
+            .bind(oi)
+            .bind(b.order_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some((u, max)) = unit {
+            amount += u * qty.clamp(0, max as i64);
+        }
+    }
     tx.commit().await?;
-    Ok(Json(json!({ "id": id, "status": "requested" })))
+    let req = crate::refunds::request(&st, b.order_id, (amount > 0).then_some(amount), b.reason.as_deref(), true, Some(id), &c.ctx()).await?;
+    Ok(Json(json!({ "id": id, "refund_id": req.id, "status": "requested" })))
 }
 
 async fn list_returns(State(st): State<AppState>, c: Customer) -> AppResult<Json<Value>> {

@@ -162,16 +162,22 @@ impl FromRequestParts<AppState> for AdminUser {
         let jar = CookieJar::from_headers(&parts.headers);
         let token = jar.get(ADMIN_COOKIE).map(|c| c.value().to_string()).ok_or(AppError::NotFound)?;
         // Absolute expiry (12 h) + idle timeout (30 min); touching last_seen extends idle only.
-        let row: Option<(Uuid, String, String)> = sqlx::query_as(
+        let row: Option<(Uuid, String, String, bool)> = sqlx::query_as(
             "UPDATE admin_sessions s SET last_seen_at = now() FROM admins a
              WHERE a.id = s.admin_id AND s.token_hash = $1 AND s.expires_at > now()
                AND s.last_seen_at > now() - interval '30 minutes'
-             RETURNING a.id, a.email, a.role",
+             RETURNING a.id, a.email, a.role, s.mfa_ok",
         )
         .bind(hash_token(&token))
         .fetch_optional(&state.db)
         .await?;
-        let (id, email, role) = row.ok_or(AppError::NotFound)?;
+        let (id, email, role, mfa_ok) = row.ok_or(AppError::NotFound)?;
+        // Signed in but TOTP enrolment pending: only /me, /logout and /totp/* are reachable.
+        let path = parts.uri.path();
+        let enrol_paths = ["/me", "/logout", "/totp/setup", "/totp/verify"];
+        if !mfa_ok && !enrol_paths.iter().any(|p| path.ends_with(p)) {
+            return Err(AppError::ForbiddenCode("totp_enrollment_required", "Set up two-factor authentication to continue".into()));
+        }
         Ok(Self { id, email, role, client: client_info(parts) })
     }
 }
@@ -207,6 +213,22 @@ pub async fn customer_from_parts(state: &AppState, parts: &Parts) -> AppResult<O
     .fetch_optional(&state.db)
     .await?;
     Ok(row.map(|(id, email, name, org_id)| Customer { id, email, name, org_id, client: client_info(parts) }))
+}
+
+/// Record a login attempt (FINANCE.md login_events).
+pub async fn login_event(db: &sqlx::PgPool, subject_type: &str, subject_id: Option<Uuid>, email: &str, c: &ClientInfo, success: bool) {
+    let r = sqlx::query("INSERT INTO login_events (subject_type, subject_id, email, ip, ua, success) VALUES ($1,$2,$3,$4::inet,$5,$6)")
+        .bind(subject_type)
+        .bind(subject_id)
+        .bind(email)
+        .bind(c.ip.map(|i| i.to_string()))
+        .bind(&c.user_agent)
+        .bind(success)
+        .execute(db)
+        .await;
+    if let Err(e) = r {
+        tracing::warn!(error = %e, "login event not recorded");
+    }
 }
 
 /// Optional customer (guest allowed).

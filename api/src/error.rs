@@ -15,9 +15,13 @@ pub enum AppError {
     #[error("forbidden")]
     Forbidden,
     #[error("{1}")]
+    ForbiddenCode(&'static str, String),
+    #[error("{1}")]
     BadRequest(&'static str, String),
     #[error("{1}")]
     Unprocessable(&'static str, String),
+    #[error("{1}")]
+    Conflict(&'static str, String),
     #[error("too many requests")]
     TooMany,
     #[error(transparent)]
@@ -43,8 +47,10 @@ impl IntoResponse for AppError {
             AppError::NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found".to_string()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized", "Sign in required".into()),
             AppError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Not allowed".into()),
+            AppError::ForbiddenCode(c, m) => (StatusCode::FORBIDDEN, *c, m.clone()),
             AppError::BadRequest(c, m) => (StatusCode::BAD_REQUEST, *c, m.clone()),
             AppError::Unprocessable(c, m) => (StatusCode::UNPROCESSABLE_ENTITY, *c, m.clone()),
+            AppError::Conflict(c, m) => (StatusCode::CONFLICT, *c, m.clone()),
             AppError::TooMany => {
                 (StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many attempts, try again shortly".into())
             }

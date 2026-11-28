@@ -5,6 +5,15 @@ mod catalog;
 mod commerce;
 mod content;
 mod marketing;
+pub mod sales;
+mod customers;
+mod finance;
+mod inventory;
+mod partners;
+mod system;
+
+pub use customers::{RFM_CTE, SEGMENTS};
+pub use finance::roll_recurring;
 
 pub use marketing::deliver as deliver_campaign;
 
@@ -35,12 +44,20 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .route("/totp/setup", post(totp_setup))
+        .route("/totp/verify", post(totp_verify))
         .route("/audit", get(audit_list))
         .route("/audit.csv", get(audit_csv))
         .merge(catalog::router())
         .merge(content::router())
         .merge(commerce::router())
         .merge(marketing::router())
+        .merge(sales::router())
+        .merge(inventory::router())
+        .merge(finance::router())
+        .merge(customers::router())
+        .merge(partners::router())
+        .merge(system::router())
         .layer(axum::middleware::from_fn_with_state(state, crate::guard::invalidate_on_write))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("x-robots-tag"),
@@ -108,6 +125,7 @@ async fn login(
         None => true,
         Some(secret) => b.totp.as_deref().is_some_and(|code| check_totp(secret, code)),
     });
+    auth::login_event(&st.db, "admin", row.as_ref().map(|r| r.0), &email, &client, totp_ok).await;
     let mut tx = st.db.begin().await?;
     if !totp_ok {
         audit::record(&mut tx, &AuditCtx::anon_admin(&email, &client), "admin.login_failed", "admin",
@@ -121,22 +139,26 @@ async fn login(
             AppError::unprocessable("invalid_credentials", "Email or password is incorrect")
         });
     }
-    let (id, _, role, _) = row.expect("verified");
+    let (id, _, role, secret) = row.expect("verified");
+    // S5: owner/finance must have TOTP; without it the session can only enrol.
+    let has_secret = secret.is_some();
+    let mfa_ok = !(st.cfg.totp_enforce && !has_secret && (role == "owner" || role == "finance"));
     // Rotate: drop the session this browser had, if any.
     if let Some(old) = jar.get(ADMIN_COOKIE) {
         sqlx::query("DELETE FROM admin_sessions WHERE token_hash = $1").bind(auth::hash_token(old.value())).execute(&mut *tx).await?;
     }
     let token = auth::random_token();
-    sqlx::query("INSERT INTO admin_sessions (token_hash, admin_id, expires_at) VALUES ($1,$2, now() + interval '12 hours')")
+    sqlx::query("INSERT INTO admin_sessions (token_hash, admin_id, expires_at, mfa_ok) VALUES ($1,$2, now() + interval '12 hours', $3)")
         .bind(auth::hash_token(&token))
         .bind(id)
+        .bind(mfa_ok)
         .execute(&mut *tx)
         .await?;
     audit::record(&mut tx, &AuditCtx::admin(id, &email, &client), "admin.login", "admin", Some(id.to_string()), None, None).await?;
     tx.commit().await?;
     let mut c = auth::cookie(&st, ADMIN_COOKIE, token, 1);
     c.set_same_site(axum_extra::extract::cookie::SameSite::Strict);
-    Ok((jar.add(c), Json(json!({ "id": id, "email": email, "role": role }))))
+    Ok((jar.add(c), Json(json!({ "id": id, "email": email, "role": role, "totp_enabled": has_secret, "totp_required": !mfa_ok }))))
 }
 
 fn check_totp(secret_b32: &str, code: &str) -> bool {
@@ -157,8 +179,54 @@ async fn logout(State(st): State<AppState>, a: AdminUser, jar: CookieJar) -> App
     Ok((jar.remove(auth::removal(ADMIN_COOKIE)), ok()))
 }
 
-async fn me(a: AdminUser) -> Json<Value> {
-    Json(json!({ "id": a.id, "email": a.email, "role": a.role }))
+async fn secret_present(st: &AppState, id: Uuid) -> AppResult<bool> {
+    let (has,): (bool,) = sqlx::query_as("SELECT totp_secret IS NOT NULL FROM admins WHERE id = $1").bind(id).fetch_one(&st.db).await?;
+    Ok(has)
+}
+
+async fn me(State(st): State<AppState>, a: AdminUser, jar: CookieJar) -> AppResult<Json<Value>> {
+    let enabled = secret_present(&st, a.id).await?;
+    let token = jar.get(ADMIN_COOKIE).map(|c| auth::hash_token(c.value())).unwrap_or_default();
+    let (mfa_ok,): (bool,) = sqlx::query_as("SELECT mfa_ok FROM admin_sessions WHERE token_hash = $1").bind(token).fetch_one(&st.db).await?;
+    Ok(Json(json!({ "id": a.id, "email": a.email, "role": a.role, "totp_enabled": enabled, "totp_required": !mfa_ok })))
+}
+
+/// Start TOTP enrolment: returns a fresh secret + otpauth URL (QR). Not active until verified.
+async fn totp_setup(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
+    let mut raw = [0u8; 20];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut raw);
+    let secret = totp_rs::Secret::Raw(raw.to_vec());
+    let b32 = secret.to_encoded().to_string();
+    sqlx::query("UPDATE admins SET totp_pending = $2 WHERE id = $1").bind(a.id).bind(&b32).execute(&st.db).await?;
+    let url = format!(
+        "otpauth://totp/Southstar:{}?secret={b32}&issuer=Southstar&algorithm=SHA1&digits=6&period=30",
+        url::form_urlencoded::byte_serialize(a.email.as_bytes()).collect::<String>()
+    );
+    Ok(Json(json!({ "secret": b32, "otpauth_url": url })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TotpVerify {
+    code: String,
+}
+
+async fn totp_verify(State(st): State<AppState>, a: AdminUser, jar: CookieJar, Json(b): Json<TotpVerify>) -> AppResult<Json<Value>> {
+    st.limits.login_ip.ip(a.client.ip)?;
+    let (pending,): (Option<String>,) = sqlx::query_as("SELECT totp_pending FROM admins WHERE id = $1").bind(a.id).fetch_one(&st.db).await?;
+    let pending = pending.ok_or_else(|| AppError::unprocessable("no_enrolment", "Start setup first"))?;
+    if !check_totp(&pending, &b.code) {
+        return Err(AppError::unprocessable("invalid_code", "That code didn't match — check your authenticator's clock"));
+    }
+    let mut tx = st.db.begin().await?;
+    sqlx::query("UPDATE admins SET totp_secret = totp_pending, totp_pending = NULL WHERE id = $1").bind(a.id).execute(&mut *tx).await?;
+    // Other sessions predate MFA: revoke them; this one becomes fully authorised.
+    let token = jar.get(ADMIN_COOKIE).map(|c| auth::hash_token(c.value())).unwrap_or_default();
+    sqlx::query("DELETE FROM admin_sessions WHERE admin_id = $1 AND token_hash <> $2").bind(a.id).bind(&token).execute(&mut *tx).await?;
+    sqlx::query("UPDATE admin_sessions SET mfa_ok = true WHERE token_hash = $1").bind(&token).execute(&mut *tx).await?;
+    audit::record(&mut tx, &a.ctx(), "admin.totp_enabled", "admin", Some(a.id.to_string()), None, None).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "ok": true, "totp_enabled": true })))
 }
 
 // ── audit ──────────────────────────────────────────────────────

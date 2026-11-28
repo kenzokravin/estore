@@ -46,6 +46,7 @@ struct ListQ {
     sort: Option<String>,
     page: Option<i64>,
     per_page: Option<i64>,
+    on_sale: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -75,6 +76,10 @@ async fn list_products(
     }
     if q.featured == Some(true) {
         qb.push(" AND p.featured");
+    }
+    if q.on_sale == Some(true) {
+        qb.push(" AND p.id IN (SELECT v.product_id FROM sale_variant_snapshot s JOIN sales sa ON sa.id = s.sale_id
+                 JOIN variants v ON v.id = s.variant_id WHERE sa.status = 'live')");
     }
     // Full-text (GIN on products.search) with trigram fallback for typos.
     let term = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|t| t.chars().take(100).collect::<String>());

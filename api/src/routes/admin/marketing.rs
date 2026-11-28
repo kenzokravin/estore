@@ -233,7 +233,9 @@ fn campaign_slug(subject: &str) -> String {
 
 async fn upsert_campaign(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: CampaignIn) -> AppResult<Value> {
     a.require(&["editor"])?;
-    if c.subject.trim().is_empty() || !["all", "customers", "operators", "affiliates"].contains(&c.segment.as_str()) {
+    let seg_ok = ["all", "customers", "operators", "affiliates"].contains(&c.segment.as_str())
+        || c.segment.strip_prefix("rfm:").is_some_and(|s| super::SEGMENTS.contains(&s));
+    if c.subject.trim().is_empty() || !seg_ok {
         return Err(AppError::bad("invalid_campaign", "Subject and a valid segment are required"));
     }
     let blocks = if c.blocks.is_array() { c.blocks } else { json!([]) };
@@ -391,17 +393,24 @@ async fn send_campaign(
 /// Background delivery; also used by the scheduler for `scheduled` campaigns.
 pub async fn deliver(st: &AppState, id: Uuid) -> AppResult<()> {
     let (subject, pre, body, segment) = campaign_html(st, id).await?;
+    let rfm_seg = segment.strip_prefix("rfm:").map(str::to_string);
     let filter = match segment.as_str() {
-        "customers" => "AND email IN (SELECT lower(email) FROM orders)",
-        "operators" => "AND email IN (SELECT lower(email) FROM customers WHERE org_id IS NOT NULL)",
-        "affiliates" => "AND email IN (SELECT lower(email) FROM affiliates WHERE status = 'approved')",
-        _ => "",
+        "customers" => "AND email IN (SELECT lower(email) FROM orders)".to_string(),
+        "operators" => "AND email IN (SELECT lower(email) FROM customers WHERE org_id IS NOT NULL)".to_string(),
+        "affiliates" => "AND email IN (SELECT lower(email) FROM affiliates WHERE status = 'approved')".to_string(),
+        _ if rfm_seg.is_some() => format!(
+            "AND email IN (WITH {} SELECT cu.email FROM rfm JOIN customers cu ON cu.id = rfm.customer_id WHERE rfm.segment = $2)",
+            super::RFM_CTE
+        ),
+        _ => String::new(),
     };
     let subs: Vec<(Uuid, String, String)> = sqlx::query_as(&format!(
         "SELECT id, email, token FROM subscribers WHERE status = 'confirmed' {filter}
-         AND id NOT IN (SELECT subscriber_id FROM campaign_sends WHERE campaign_id = $1)"
+         AND id NOT IN (SELECT subscriber_id FROM campaign_sends WHERE campaign_id = $1)
+         AND ($2::text IS NULL OR $2::text IS NOT NULL)"
     ))
     .bind(id)
+    .bind(rfm_seg)
     .fetch_all(&st.db)
     .await?;
     let n = subs.len();
@@ -558,19 +567,23 @@ async fn settings_out(st: &AppState) -> AppResult<Value> {
     let code = v["welcome_code"].as_str().unwrap_or("WELCOME10").to_string();
     let pct: Option<(i64,)> = sqlx::query_as("SELECT value FROM discount_codes WHERE code = $1").bind(&code).fetch_optional(&st.db).await?;
     v["welcome_discount_percent"] = json!(pct.map(|p| p.0).unwrap_or(10));
+    let fin = serde_json::to_value(settings::finance(&st.db).await?).unwrap_or_default();
+    for k in settings::FINANCE_KEYS {
+        v[k] = fin[k].clone();
+    }
     v["affiliate_default_discount"] = v["affiliate_defaults"]["buyer_discount_pct"].clone();
     v["affiliate_default_commission"] = v["affiliate_defaults"]["commission_pct"].clone();
     Ok(v)
 }
 
 async fn get_settings(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
+    a.require(&[])?; // owner only (phase-2 roles)
     Ok(Json(settings_out(&st).await?))
 }
 
 async fn put_settings(State(st): State<AppState>, a: AdminUser, Json(mut body): Json<Map<String, Value>>) -> AppResult<Json<Value>> {
     a.require(&[])?; // owner
-    let allowed = ["socials", "abn", "shipping", "store", "affiliate_defaults", "welcome_code"];
+    let allowed = ["socials", "abn", "shipping", "store", "affiliate_defaults", "welcome_code", "finance"];
     // Admin UI's flattened fields → stored shapes.
     if let Some(sh) = body.get("shipping").cloned() {
         let pick = |a: &str, b: &str| sh.get(a).or_else(|| sh.get(b)).and_then(Value::as_i64);
@@ -595,6 +608,19 @@ async fn put_settings(State(st): State<AppState>, a: AdminUser, Json(mut body): 
         body.insert("affiliate_defaults".into(), cur);
     }
     let welcome_pct = body.remove("welcome_discount_percent").and_then(|v| v.as_i64());
+    let mut fin = serde_json::to_value(settings::finance(&st.db).await?).unwrap_or_default();
+    let mut fin_changed = false;
+    for k in settings::FINANCE_KEYS {
+        if let Some(v) = body.remove(k) {
+            fin[k] = v;
+            fin_changed = true;
+        }
+    }
+    if fin_changed {
+        let parsed: settings::Finance = serde_json::from_value(fin)
+            .map_err(|_| AppError::bad("invalid_finance", "Check the finance settings values"))?;
+        body.insert("finance".into(), json!(parsed));
+    }
     body.retain(|k, _| allowed.contains(&k.as_str()));
     let mut tx = st.db.begin().await?;
     if let Some(pct) = welcome_pct {
@@ -677,10 +703,10 @@ struct AdminIn {
 }
 
 fn valid_role(r: &str) -> AppResult<()> {
-    if ["owner", "editor", "fulfilment"].contains(&r) {
+    if ["owner", "finance", "editor", "fulfilment"].contains(&r) {
         Ok(())
     } else {
-        Err(AppError::bad("invalid_role", "Role must be owner, editor or fulfilment"))
+        Err(AppError::bad("invalid_role", "Role must be owner, finance, editor or fulfilment"))
     }
 }
 

@@ -16,13 +16,13 @@ use super::{csv_cell, csv_response, ok, PageQ};
 use crate::{
     attribution, audit,
     auth::AdminUser,
+    ledger, orders, refunds, stock,
     discounts::{DiscountRow, DISCOUNT_COLS},
     email::{self, Email},
     error::{AppError, AppResult},
     money,
     orders::html_escape,
     state::AppState,
-    stripe::{self, kv, Form},
 };
 
 pub fn router() -> Router<AppState> {
@@ -35,17 +35,6 @@ pub fn router() -> Router<AppState> {
         .route("/orders/{id}/cancel", post(cancel_order))
         .route("/orders/{id}/refund", post(refund_order))
         .route("/orders.csv", get(orders_csv))
-        .route("/returns", get(list_returns))
-        .route("/returns/{id}/approve", post(approve_return))
-        .route("/returns/{id}/reject", post(reject_return))
-        .route("/returns/{id}/refund", post(refund_return))
-        .route("/orgs", get(list_orgs))
-        .route("/orgs/{id}", get(get_org).put(update_org))
-        .route("/orgs/{id}/prices", axum::routing::put(set_org_prices))
-        .route("/affiliates", get(list_affiliates))
-        .route("/affiliates/payouts.csv", get(payouts_csv))
-        .route("/affiliates/{id}", get(get_affiliate).put(update_affiliate))
-        .route("/affiliates/{id}/payout", post(record_payout))
 }
 
 async fn snap(conn: &mut PgConnection, table: &str, id: Uuid) -> AppResult<Value> {
@@ -271,7 +260,7 @@ async fn list_orders(State(st): State<AppState>, a: AdminUser, Query(q): Query<O
     let cursor = super::parse_cursor(q.cursor.as_deref());
     let rows: Vec<(Value, i64)> = sqlx::query_as(
         "SELECT jsonb_build_object('id', o.id, 'number', o.number, 'flag', o.flag, 'email', o.email, 'status', o.status, 'currency', o.currency,
-                 'placed_at', o.created_at, 'total_amount', o.total, 'total_aud', o.total_aud, 'channel', o.channel, 'source', o.source, 'created_at', o.created_at,
+                 'placed_at', o.created_at, 'total_amount', o.total, 'radar_risk_level', o.radar_risk_level, 'total_aud', o.total_aud, 'channel', o.channel, 'source', o.source, 'created_at', o.created_at,
                  'items', (SELECT COALESCE(sum(qty),0) FROM order_items WHERE order_id = o.id), 'org', g.name, 'tracking', o.tracking),
                 count(*) OVER ()
          FROM orders o LEFT JOIN orgs g ON g.id = o.org_id
@@ -357,6 +346,13 @@ async fn get_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid
     o["returns"] = json!(returns.into_iter().map(|r| r.0).collect::<Vec<_>>());
     o["history"] = json!(history.into_iter().map(|r| r.0).collect::<Vec<_>>());
     o["visits"] = json!(visits.into_iter().map(|r| r.0).collect::<Vec<_>>());
+    let events: Vec<(Value,)> = sqlx::query_as(
+        "SELECT jsonb_build_object('at', at, 'type', type, 'data', data, 'actor', actor) FROM order_events WHERE order_id = $1 ORDER BY at",
+    )
+    .bind(id)
+    .fetch_all(&mut *c)
+    .await?;
+    o["events"] = json!(events.into_iter().map(|r| r.0).collect::<Vec<_>>());
     Ok(Json(o))
 }
 
@@ -365,6 +361,8 @@ async fn get_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid
 struct ShipBody {
     carrier: Option<String>,
     tracking: String,
+    /// Actual carrier cost (AUD cents) → shipping_cost ledger line.
+    shipping_cost_aud: Option<i64>,
 }
 
 async fn ship_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<ShipBody>) -> AppResult<Json<Value>> {
@@ -388,6 +386,12 @@ async fn ship_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uui
     .bind(tracking)
     .fetch_one(&mut *tx)
     .await?;
+    if let Some(cost) = b.shipping_cost_aud.filter(|c| *c > 0) {
+        sqlx::query("UPDATE orders SET shipping_cost_aud = $2 WHERE id = $1").bind(id).bind(cost).execute(&mut *tx).await?;
+        ledger::post(&mut tx, "shipping", &id.to_string(), None, &format!("Shipping #{number}"),
+            &[(ledger::SHIPPING_COST, cost), (ledger::BANK, -cost)]).await?;
+    }
+    orders::event(&mut tx, id, "shipped", json!({"carrier": carrier, "tracking": tracking}), &a.ctx()).await?;
     audit::record(&mut tx, &a.ctx(), "order.ship", "order", Some(id.to_string()),
         Some(json!({"status": before["status"], "tracking": before["tracking"]})),
         Some(json!({"carrier": carrier, "tracking": tracking}))).await?;
@@ -435,453 +439,34 @@ async fn cancel_order(State(st): State<AppState>, a: AdminUser, Path(id): Path<U
         return Err(AppError::unprocessable("not_cancellable", "Paid orders are refunded via a return, not cancelled"));
     }
     sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    sqlx::query(
-        "UPDATE variants v SET stock = v.stock + oi.qty FROM order_items oi WHERE oi.order_id = $1 AND oi.variant_id = v.id",
+    let number = before["number"].as_i64().unwrap_or(0);
+    let items: Vec<(Uuid, i32, i64)> = sqlx::query_as(
+        "SELECT variant_id, qty, COALESCE(unit_cost_aud, 0) FROM order_items WHERE order_id = $1 AND variant_id IS NOT NULL ORDER BY variant_id",
     )
     .bind(id)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    for (vid, qty, cost) in &items {
+        stock::apply(&mut tx, stock::Move {
+            variant_id: *vid, qty: *qty, reason: "cancel", ref_type: Some("order"), ref_id: Some(number.to_string()),
+            unit_cost_aud: Some(*cost), note: None, actor: &a.email,
+        }).await?;
+    }
+    // Reverse the order's ledger postings (invoiced orders were booked to receivables).
+    let lines: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT account, (sum(credit) - sum(debit))::bigint FROM ledger_entries
+         WHERE source_type IN ('order','commission') AND source_id = $1 GROUP BY account",
+    )
+    .bind(id.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    let refs: Vec<(&str, i64)> = lines.iter().map(|(a, v)| (a.as_str(), *v)).collect();
+    ledger::post(&mut tx, "order_cancel", &id.to_string(), None, &format!("Order #{number} cancelled"), &refs).await?;
     sqlx::query("UPDATE affiliate_commissions SET status = 'reversed' WHERE order_id = $1").bind(id).execute(&mut *tx).await?;
+    orders::event(&mut tx, id, "cancelled", json!({}), &a.ctx()).await?;
     audit::record(&mut tx, &a.ctx(), "order.cancel", "order", Some(id.to_string()), Some(json!({"status": before["status"]})), Some(json!({"status": "cancelled"}))).await?;
     tx.commit().await?;
     Ok(ok())
-}
-
-// ── returns ────────────────────────────────────────────────────
-
-async fn list_returns(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
-    let rows: Vec<(Value,)> = sqlx::query_as(
-        "SELECT to_jsonb(r) || jsonb_build_object('order_number', o.number, 'email', o.email, 'currency', o.currency, 'order_total', o.total)
-         FROM returns r JOIN orders o ON o.id = r.order_id
-         WHERE ($1::text IS NULL OR r.status = $1) ORDER BY r.created_at DESC LIMIT $2 OFFSET $3",
-    )
-    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
-    .bind(q.limit())
-    .bind(q.offset())
-    .fetch_all(&st.db)
-    .await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
-}
-
-async fn set_return_status(st: &AppState, a: &AdminUser, id: Uuid, from: &[&str], to: &str) -> AppResult<()> {
-    a.require(&["fulfilment"])?;
-    let mut tx = st.db.begin().await?;
-    let before = snap(&mut tx, "returns", id).await?;
-    if !from.contains(&before["status"].as_str().unwrap_or_default()) {
-        return Err(AppError::unprocessable("bad_transition", format!("Can't move a {} return to {to}", before["status"])));
-    }
-    sqlx::query("UPDATE returns SET status = $2 WHERE id = $1").bind(id).bind(to).execute(&mut *tx).await?;
-    audit::record(&mut tx, &a.ctx(), &format!("return.{to}"), "return", Some(id.to_string()),
-        Some(json!({"status": before["status"]})), Some(json!({"status": to}))).await?;
-    tx.commit().await?;
-    Ok(())
-}
-
-async fn approve_return(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    set_return_status(&st, &a, id, &["requested"], "approved").await?;
-    Ok(ok())
-}
-
-async fn reject_return(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    set_return_status(&st, &a, id, &["requested", "approved"], "rejected").await?;
-    Ok(ok())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RefundBody {
-    /// Order-currency minor units; omit for full remaining amount.
-    amount: Option<i64>,
-    #[serde(default)]
-    restock: bool,
-}
-
-async fn refund_return(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<RefundBody>) -> AppResult<Json<Value>> {
-    a.require(&["fulfilment"])?;
-    let (order_id, status, items): (Uuid, String, Value) = sqlx::query_as("SELECT order_id, status, items FROM returns WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&st.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if status != "approved" && status != "received" {
-        return Err(AppError::unprocessable("not_approved", "Approve the return before refunding"));
-    }
-    let (pi, total): (Option<String>, i64) = sqlx::query_as("SELECT stripe_payment_intent, total FROM orders WHERE id = $1")
-        .bind(order_id)
-        .fetch_one(&st.db)
-        .await?;
-    let pi = pi.ok_or_else(|| AppError::unprocessable("no_payment", "This order has no card payment to refund"))?;
-    let amount = b.amount.unwrap_or(total).clamp(1, total);
-    let mut f: Form = vec![];
-    kv(&mut f, "payment_intent", &pi);
-    kv(&mut f, "amount", amount);
-    kv(&mut f, "metadata[return_id]", id);
-    let refund = stripe::post(&st, "/refunds", &f, Some(&format!("return-{id}"))).await?;
-    let mut tx = st.db.begin().await?;
-    sqlx::query("UPDATE returns SET status = 'refunded', refund_amount = $2, stripe_refund = $3 WHERE id = $1")
-        .bind(id)
-        .bind(amount)
-        .bind(refund["id"].as_str())
-        .execute(&mut *tx)
-        .await?;
-    // Commission reverses on any return refund (PLAN row 15).
-    sqlx::query("UPDATE affiliate_commissions SET status = 'reversed' WHERE order_id = $1 AND status IN ('held','payable')")
-        .bind(order_id)
-        .execute(&mut *tx)
-        .await?;
-    if b.restock {
-        if let Some(arr) = items.as_array() {
-            for it in arr {
-                if let (Some(oi), Some(qty)) = (it["order_item_id"].as_str().and_then(|s| s.parse::<Uuid>().ok()), it["qty"].as_i64()) {
-                    sqlx::query("UPDATE variants SET stock = stock + $2 WHERE id = (SELECT variant_id FROM order_items WHERE id = $1)")
-                        .bind(oi)
-                        .bind(qty as i32)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-            }
-        }
-    }
-    audit::record(&mut tx, &a.ctx(), "return.refund", "return", Some(id.to_string()), Some(json!({"status": status})),
-        Some(json!({"status": "refunded", "amount": amount, "stripe_refund": refund["id"], "restock": b.restock}))).await?;
-    tx.commit().await?;
-    Ok(ok())
-}
-
-// ── orgs ───────────────────────────────────────────────────────
-
-async fn list_orgs(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    let rows: Vec<(Value,)> = sqlx::query_as(
-        "SELECT to_jsonb(o) || jsonb_build_object('members', (SELECT count(*) FROM org_members m WHERE m.org_id = o.id),
-                 'orders', (SELECT count(*) FROM orders x WHERE x.org_id = o.id))
-         FROM orgs o WHERE ($1::text IS NULL OR o.status = $1) AND ($2::text IS NULL OR o.name ILIKE $2)
-         ORDER BY (o.status = 'pending') DESC, o.created_at DESC LIMIT $3 OFFSET $4",
-    )
-    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
-    .bind(q.like())
-    .bind(q.limit())
-    .bind(q.offset())
-    .fetch_all(&st.db)
-    .await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
-}
-
-async fn get_org(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    let mut c = st.db.acquire().await?;
-    let mut o = snap(&mut c, "orgs", id).await?;
-    let members: Vec<(Value,)> = sqlx::query_as(
-        "SELECT jsonb_build_object('id', c.id, 'email', c.email, 'name', c.name, 'role', m.role)
-         FROM org_members m JOIN customers c ON c.id = m.customer_id WHERE m.org_id = $1",
-    )
-    .bind(id)
-    .fetch_all(&mut *c)
-    .await?;
-    let prices: Vec<(Value,)> = sqlx::query_as(
-        "SELECT jsonb_build_object('variant_id', op.variant_id, 'sku', v.sku, 'price', op.price, 'moq', op.moq, 'list_price', v.price)
-         FROM org_prices op JOIN variants v ON v.id = op.variant_id WHERE op.org_id = $1 ORDER BY v.sku",
-    )
-    .bind(id)
-    .fetch_all(&mut *c)
-    .await?;
-    o["members"] = json!(members.into_iter().map(|r| r.0).collect::<Vec<_>>());
-    o["prices"] = json!(prices.into_iter().map(|r| r.0).collect::<Vec<_>>());
-    Ok(Json(o))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OrgIn {
-    #[serde(default, rename = "id")]
-    _id: Option<IgnoredAny>,
-    #[serde(default, rename = "created_at")]
-    _created_at: Option<IgnoredAny>,
-    #[serde(default, rename = "stripe_customer")]
-    _stripe_customer: Option<IgnoredAny>,
-    #[serde(default, rename = "members")]
-    _members: Option<IgnoredAny>,
-    #[serde(default, rename = "prices")]
-    _prices: Option<IgnoredAny>,
-    #[serde(default, rename = "orders")]
-    _orders: Option<IgnoredAny>,
-
-    name: String,
-    abn: Option<String>,
-    contact_email: String,
-    contact_phone: Option<String>,
-    status: String,
-    #[serde(default)]
-    discount_pct: i32,
-    invoice_terms: Option<i32>,
-    shipping_flat: Option<i64>,
-    notes: Option<String>,
-}
-
-async fn update_org(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(o): Json<OrgIn>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    if !["pending", "approved", "rejected", "suspended"].contains(&o.status.as_str()) || !(0..=100).contains(&o.discount_pct) {
-        return Err(AppError::bad("invalid_org", "Check status and discount (0–100)"));
-    }
-    if o.invoice_terms.is_some_and(|t| !(1..=90).contains(&t)) {
-        return Err(AppError::bad("invalid_terms", "Invoice terms must be 1–90 days"));
-    }
-    let mut tx = st.db.begin().await?;
-    let before = snap(&mut tx, "orgs", id).await?;
-    sqlx::query(
-        "UPDATE orgs SET name=$2, abn=$3, contact_email=$4, contact_phone=$5, status=$6, discount_pct=$7, invoice_terms=$8, shipping_flat=$9, notes=$10 WHERE id=$1",
-    )
-    .bind(id)
-    .bind(o.name.trim())
-    .bind(&o.abn)
-    .bind(o.contact_email.trim())
-    .bind(&o.contact_phone)
-    .bind(&o.status)
-    .bind(o.discount_pct)
-    .bind(o.invoice_terms)
-    .bind(o.shipping_flat)
-    .bind(&o.notes)
-    .execute(&mut *tx)
-    .await?;
-    if o.status == "approved" {
-        // Link the contact's account if the application came in anonymously.
-        let (members,): (i64,) = sqlx::query_as("SELECT count(*) FROM org_members WHERE org_id = $1").bind(id).fetch_one(&mut *tx).await?;
-        if members == 0 {
-            let cid: Option<(Uuid,)> = sqlx::query_as(
-                "INSERT INTO customers (email) VALUES (lower($1)) ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
-                 RETURNING id",
-            )
-            .bind(o.contact_email.trim())
-            .fetch_optional(&mut *tx)
-            .await?;
-            if let Some((cid,)) = cid {
-                let r = sqlx::query("UPDATE customers SET org_id = $2 WHERE id = $1 AND org_id IS NULL").bind(cid).bind(id).execute(&mut *tx).await?;
-                if r.rows_affected() > 0 {
-                    sqlx::query("INSERT INTO org_members (org_id, customer_id, role) VALUES ($1,$2,'org_admin') ON CONFLICT DO NOTHING")
-                        .bind(id)
-                        .bind(cid)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-            }
-        }
-    }
-    let after = snap(&mut tx, "orgs", id).await?;
-    let action = if before["status"] != after["status"] { format!("org.{}", o.status) } else { "org.update".into() };
-    audit::record(&mut tx, &a.ctx(), &action, "org", Some(id.to_string()), Some(before.clone()), Some(after.clone())).await?;
-    tx.commit().await?;
-    if before["status"] != "approved" && o.status == "approved" {
-        let inner = format!(
-            "<h1 style=\"font-family:'Inter Tight',Arial;text-transform:uppercase;font-size:24px\">You're Approved</h1>
-             <p>{} now has a Southstar operator account. Sign in to see contract pricing and bulk ordering.</p>
-             <p><a href=\"{}/operators/portal\" style=\"color:#0a0a0a\">Open the operator portal →</a></p>",
-            html_escape(o.name.trim()),
-            st.cfg.site_url
-        );
-        let _ = st
-            .mailer
-            .send(Email {
-                to: o.contact_email.trim(),
-                subject: "Your Southstar operator account is approved",
-                html: &email::layout("Approved", &inner, ""),
-                text: "Your Southstar operator account is approved.",
-                unsubscribe: None,
-            })
-            .await;
-    }
-    Ok(Json(after))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OrgPrice {
-    variant_id: Uuid,
-    price: i64,
-    #[serde(default = "one")]
-    moq: i32,
-}
-fn one() -> i32 {
-    1
-}
-
-async fn set_org_prices(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(prices): Json<Vec<OrgPrice>>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    let mut tx = st.db.begin().await?;
-    let before: Vec<(Value,)> = sqlx::query_as("SELECT to_jsonb(p) FROM org_prices p WHERE org_id = $1").bind(id).fetch_all(&mut *tx).await?;
-    sqlx::query("DELETE FROM org_prices WHERE org_id = $1").bind(id).execute(&mut *tx).await?;
-    for p in &prices {
-        if p.price < 0 || p.moq < 1 {
-            return Err(AppError::bad("invalid_price", "Prices ≥ 0 and MOQ ≥ 1"));
-        }
-        sqlx::query("INSERT INTO org_prices (org_id, variant_id, price, moq) VALUES ($1,$2,$3,$4)")
-            .bind(id)
-            .bind(p.variant_id)
-            .bind(p.price)
-            .bind(p.moq)
-            .execute(&mut *tx)
-            .await?;
-    }
-    audit::record(&mut tx, &a.ctx(), "org.prices_update", "org", Some(id.to_string()),
-        Some(json!(before.into_iter().map(|r| r.0).collect::<Vec<_>>())),
-        Some(json!(prices.iter().map(|p| json!({"variant_id": p.variant_id, "price": p.price, "moq": p.moq})).collect::<Vec<_>>()))).await?;
-    tx.commit().await?;
-    Ok(ok())
-}
-
-// ── affiliates ─────────────────────────────────────────────────
-
-async fn list_affiliates(State(st): State<AppState>, a: AdminUser, Query(q): Query<PageQ>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    let rows: Vec<(Value,)> = sqlx::query_as(
-        "SELECT to_jsonb(f) - 'payout_details' || jsonb_build_object(
-            'orders', (SELECT count(*) FROM affiliate_commissions c WHERE c.affiliate_id = f.id AND c.status <> 'reversed'),
-            'revenue_aud', (SELECT COALESCE(sum(o.total_aud),0) FROM affiliate_commissions c JOIN orders o ON o.id = c.order_id WHERE c.affiliate_id = f.id AND c.status <> 'reversed'),
-            'payable', (SELECT COALESCE(sum(amount),0) FROM affiliate_commissions c WHERE c.affiliate_id = f.id AND c.status = 'payable'),
-            'held', (SELECT COALESCE(sum(amount),0) FROM affiliate_commissions c WHERE c.affiliate_id = f.id AND c.status = 'held'))
-         FROM affiliates f WHERE ($1::text IS NULL OR f.status = $1) AND ($2::text IS NULL OR f.name ILIKE $2 OR f.code ILIKE $2)
-         ORDER BY (f.status = 'pending') DESC, f.created_at DESC LIMIT $3 OFFSET $4",
-    )
-    .bind(q.status.as_deref().filter(|s| !s.is_empty()))
-    .bind(q.like())
-    .bind(q.limit())
-    .bind(q.offset())
-    .fetch_all(&st.db)
-    .await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
-}
-
-async fn get_affiliate(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    let mut c = st.db.acquire().await?;
-    let mut f = snap(&mut c, "affiliates", id).await?;
-    let comms: Vec<(Value,)> = sqlx::query_as(
-        "SELECT jsonb_build_object('order_number', o.number, 'amount', c.amount, 'status', c.status, 'payable_at', c.payable_at, 'created_at', c.created_at)
-         FROM affiliate_commissions c JOIN orders o ON o.id = c.order_id WHERE c.affiliate_id = $1 ORDER BY c.created_at DESC LIMIT 200",
-    )
-    .bind(id)
-    .fetch_all(&mut *c)
-    .await?;
-    let payouts: Vec<(Value,)> = sqlx::query_as("SELECT to_jsonb(p) FROM affiliate_payouts p WHERE affiliate_id = $1 ORDER BY paid_at DESC")
-        .bind(id)
-        .fetch_all(&mut *c)
-        .await?;
-    f["commissions"] = json!(comms.into_iter().map(|r| r.0).collect::<Vec<_>>());
-    f["payouts"] = json!(payouts.into_iter().map(|r| r.0).collect::<Vec<_>>());
-    Ok(Json(f))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AffiliateIn {
-    name: String,
-    status: String,
-    buyer_discount_pct: i32,
-    commission_pct: i32,
-    payout_details: Option<Value>,
-}
-
-async fn update_affiliate(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<AffiliateIn>) -> AppResult<Json<Value>> {
-    a.require(&["editor"])?;
-    if !["pending", "approved", "rejected", "suspended"].contains(&b.status.as_str())
-        || !(0..=100).contains(&b.buyer_discount_pct)
-        || !(0..=100).contains(&b.commission_pct)
-    {
-        return Err(AppError::bad("invalid_affiliate", "Check status and percentages (0–100)"));
-    }
-    let mut tx = st.db.begin().await?;
-    let before = snap(&mut tx, "affiliates", id).await?;
-    sqlx::query("UPDATE affiliates SET name=$2, status=$3, buyer_discount_pct=$4, commission_pct=$5, payout_details=COALESCE($6, payout_details) WHERE id=$1")
-        .bind(id)
-        .bind(b.name.trim())
-        .bind(&b.status)
-        .bind(b.buyer_discount_pct)
-        .bind(b.commission_pct)
-        .bind(&b.payout_details)
-        .execute(&mut *tx)
-        .await?;
-    // Keep the affiliate's buyer code in sync (created on first approval).
-    let code = before["code"].as_str().unwrap_or_default().to_string();
-    sqlx::query(
-        "INSERT INTO discount_codes (code, kind, value, source, affiliate_id, active, per_customer_limit)
-         VALUES ($1, 'percent', $2, 'affiliate', $3, $4, 1)
-         ON CONFLICT (code) DO UPDATE SET value = EXCLUDED.value, active = EXCLUDED.active
-         WHERE discount_codes.affiliate_id = EXCLUDED.affiliate_id",
-    )
-    .bind(&code)
-    .bind(b.buyer_discount_pct as i64)
-    .bind(id)
-    .bind(b.status == "approved" && b.buyer_discount_pct > 0)
-    .execute(&mut *tx)
-    .await?;
-    let after = snap(&mut tx, "affiliates", id).await?;
-    let action = if before["status"] != after["status"] { format!("affiliate.{}", b.status) } else { "affiliate.update".into() };
-    audit::record(&mut tx, &a.ctx(), &action, "affiliate", Some(id.to_string()), Some(before), Some(after.clone())).await?;
-    tx.commit().await?;
-    Ok(Json(after))
-}
-
-async fn payouts_csv(State(st): State<AppState>, a: AdminUser) -> AppResult<Response> {
-    a.require(&[])?; // owner: money out
-    let rows: Vec<(String, String, String, Option<Value>, i64, i64)> = sqlx::query_as(
-        "SELECT f.name, f.email, f.code, f.payout_details, count(c.id), COALESCE(sum(c.amount),0)::bigint
-         FROM affiliates f JOIN affiliate_commissions c ON c.affiliate_id = f.id AND c.status = 'payable'
-         GROUP BY f.id HAVING sum(c.amount) > 0 ORDER BY f.name",
-    )
-    .fetch_all(&st.db)
-    .await?;
-    let mut out = String::from("name,email,code,bsb,account,orders,amount_aud\n");
-    for r in rows {
-        let pd = r.3.unwrap_or(Value::Null);
-        let cells = [
-            r.0,
-            r.1,
-            r.2,
-            pd["bsb"].as_str().unwrap_or_default().to_string(),
-            pd["account"].as_str().unwrap_or_default().to_string(),
-            r.4.to_string(),
-            format!("{:.2}", r.5 as f64 / 100.0),
-        ];
-        out.push_str(&cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(","));
-        out.push('\n');
-    }
-    Ok(csv_response("affiliate-payouts.csv", out))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PayoutBody {
-    reference: Option<String>,
-}
-
-/// Mark all currently payable commissions as paid under one payout record.
-async fn record_payout(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uuid>, Json(b): Json<PayoutBody>) -> AppResult<Json<Value>> {
-    a.require(&[])?;
-    let mut tx = st.db.begin().await?;
-    let (amount,): (i64,) = sqlx::query_as(
-        "SELECT COALESCE(sum(amount),0)::bigint FROM affiliate_commissions WHERE affiliate_id = $1 AND status = 'payable'",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if amount <= 0 {
-        return Err(AppError::unprocessable("nothing_payable", "Nothing payable for this affiliate"));
-    }
-    let (pid,): (Uuid,) = sqlx::query_as("INSERT INTO affiliate_payouts (affiliate_id, amount, reference) VALUES ($1,$2,$3) RETURNING id")
-        .bind(id)
-        .bind(amount)
-        .bind(&b.reference)
-        .fetch_one(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE affiliate_commissions SET status = 'paid', payout_id = $2 WHERE affiliate_id = $1 AND status = 'payable'")
-        .bind(id)
-        .bind(pid)
-        .execute(&mut *tx)
-        .await?;
-    audit::record(&mut tx, &a.ctx(), "affiliate.payout", "affiliate", Some(id.to_string()), None,
-        Some(json!({"payout_id": pid, "amount": amount, "reference": b.reference}))).await?;
-    tx.commit().await?;
-    Ok(Json(json!({ "id": pid, "amount": money::Money::new(amount, money::BASE) })))
 }
 
 /// Stripe `shipping_details` ({name, address:{line1,…}}) → flat address for the admin UI.
@@ -905,7 +490,8 @@ struct OrderRefundBody {
     reason: Option<String>,
 }
 
-/// Direct refund (no return flow): Stripe refund, status, commission reversal, optional restock.
+/// Refund from the order page: creates a refund request; executes immediately unless it needs
+/// owner approval (amount over the auto-approve limit or repeat refunder) and the caller isn't owner.
 async fn refund_order(
     State(st): State<AppState>,
     a: AdminUser,
@@ -914,45 +500,12 @@ async fn refund_order(
 ) -> AppResult<Json<Value>> {
     a.require(&["fulfilment"])?;
     let b = body.map(|b| b.0).unwrap_or_default();
-    let (pi, total, status): (Option<String>, i64, String) =
-        sqlx::query_as("SELECT stripe_payment_intent, total, status FROM orders WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&st.db)
-            .await?
-            .ok_or(AppError::NotFound)?;
-    if !["paid", "shipped", "delivered", "partially_refunded"].contains(&status.as_str()) {
-        return Err(AppError::unprocessable("not_refundable", format!("A {status} order can not be refunded")));
+    let req = refunds::request(&st, id, b.amount, b.reason.as_deref(), b.restock, None, &a.ctx()).await?;
+    if req.needs_approval && a.role != "owner" {
+        return Ok(Json(json!({ "ok": true, "status": "pending", "refund_id": req.id, "needs_approval": true })));
     }
-    let pi = pi.ok_or_else(|| AppError::unprocessable("no_payment", "This order has no card payment to refund"))?;
-    let amount = b.amount.unwrap_or(total).clamp(1, total);
-    let mut f: Form = vec![];
-    kv(&mut f, "payment_intent", &pi);
-    kv(&mut f, "amount", amount);
-    kv(&mut f, "metadata[order_id]", id);
-    if let Some(r) = &b.reason {
-        kv(&mut f, "metadata[reason]", r);
-    }
-    let refund = stripe::post(&st, "/refunds", &f, Some(&format!("order-{id}-{amount}"))).await?;
-    let full = amount >= total;
-    let new_status = if full { "refunded" } else { "partially_refunded" };
-    let mut tx = st.db.begin().await?;
-    sqlx::query("UPDATE orders SET status = $2 WHERE id = $1").bind(id).bind(new_status).execute(&mut *tx).await?;
-    if full {
-        sqlx::query("UPDATE affiliate_commissions SET status = 'reversed' WHERE order_id = $1 AND status IN ('held','payable')")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-    }
-    if b.restock {
-        sqlx::query("UPDATE variants v SET stock = v.stock + oi.qty FROM order_items oi WHERE oi.order_id = $1 AND oi.variant_id = v.id")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-    }
-    audit::record(&mut tx, &a.ctx(), "order.refund", "order", Some(id.to_string()), Some(json!({"status": status})),
-        Some(json!({"status": new_status, "amount": amount, "stripe_refund": refund["id"], "restock": b.restock}))).await?;
-    tx.commit().await?;
-    Ok(Json(json!({ "ok": true, "status": new_status })))
+    refunds::process(&st, req.id, &a.ctx()).await?;
+    Ok(Json(json!({ "ok": true, "status": "processed", "refund_id": req.id })))
 }
 
 type OrderCsvRow = (i64, DateTime<Utc>, String, String, String, i64, i64, String, Option<String>, Option<String>, Option<String>);

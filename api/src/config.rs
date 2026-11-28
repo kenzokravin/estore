@@ -16,6 +16,8 @@ pub struct Config {
     pub seed: bool,
     pub upload_dir: String,
     pub secure_cookies: bool,
+    /// Owner/finance must enrol TOTP before using the admin (S5). `TOTP_ENFORCE=0` disables (dev only).
+    pub totp_enforce: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +77,7 @@ impl Config {
             fx_api_url: opt("FX_API_URL").unwrap_or_else(|| "https://api.frankfurter.app/latest?from=AUD".into()),
             seed: opt("SEED").as_deref() == Some("1"),
             upload_dir: opt("UPLOAD_DIR").unwrap_or_else(|| "./uploads".into()),
+            totp_enforce: opt("TOTP_ENFORCE").as_deref() != Some("0"),
         })
     }
 }

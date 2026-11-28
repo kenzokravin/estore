@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::{
     audit::{self, AuditCtx},
     auth::normalize_email,
+    ledger, stock,
     email::{self, Email},
     error::AppResult,
     money,
@@ -23,6 +24,8 @@ pub struct NewItem {
     pub qty: i32,
     pub unit: i64,
     pub line: i64,
+    #[serde(default)]
+    pub sale_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -63,6 +66,20 @@ pub async fn create(
     ctx: &AuditCtx,
 ) -> AppResult<(Uuid, i64)> {
     let mut flags = o.flags.clone();
+    // Every order belongs to a customer row (guests get a passwordless one) so LTV/RFM see them.
+    // Guest orders stay hidden from the account UI until the email is verified (magic link).
+    let customer_id = match o.customer_id {
+        Some(c) => c,
+        None => {
+            let (id,): (Uuid,) = sqlx::query_as(
+                "INSERT INTO customers (email) VALUES (lower($1)) ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id",
+            )
+            .bind(o.email.trim())
+            .fetch_one(&mut **tx)
+            .await?;
+            id
+        }
+    };
     // Lock affected variants in id order (consistent order → no deadlocks between concurrent orders).
     let mut vids: Vec<Uuid> = o.items.iter().map(|i| i.variant_id).collect();
     vids.sort();
@@ -83,7 +100,7 @@ pub async fn create(
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
          RETURNING id, number",
     )
-    .bind(o.customer_id)
+    .bind(customer_id)
     .bind(o.org_id)
     .bind(&o.email)
     .bind(&o.status)
@@ -108,9 +125,14 @@ pub async fn create(
     .fetch_one(&mut **tx)
     .await?;
 
+    let costs = stock::unit_costs(tx, &vids).await?;
+    let mut cogs = 0i64;
     for it in &o.items {
+        let cost = costs.get(&it.variant_id).copied().unwrap_or(0);
+        cogs += cost * it.qty as i64;
         sqlx::query(
-            "INSERT INTO order_items (order_id, variant_id, sku, title, options, qty, unit, line) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            "INSERT INTO order_items (order_id, variant_id, sku, title, options, qty, unit, line, unit_cost_aud, sale_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         )
         .bind(id)
         .bind(it.variant_id)
@@ -120,14 +142,39 @@ pub async fn create(
         .bind(it.qty)
         .bind(it.unit)
         .bind(it.line)
+        .bind(cost)
+        .bind(it.sale_id)
         .execute(&mut **tx)
         .await?;
-        sqlx::query("UPDATE variants SET stock = GREATEST(stock - $2, 0) WHERE id = $1")
-            .bind(it.variant_id)
-            .bind(it.qty)
-            .execute(&mut **tx)
-            .await?;
+        stock::apply(
+            tx,
+            stock::Move {
+                variant_id: it.variant_id,
+                qty: -it.qty,
+                reason: "sale",
+                ref_type: Some("order"),
+                ref_id: Some(number.to_string()),
+                unit_cost_aud: Some(cost),
+                note: None,
+                actor: ctx.actor_email.as_deref().unwrap_or(ctx.actor_type),
+            },
+        )
+        .await?;
     }
+
+    // Ledger (FINANCE.md #20): revenue/GST/discount, COGS out of inventory.
+    let fx = money::Fx::load_conn(tx).await?;
+    let gross_aud = fx.to_aud(o.subtotal + o.shipping, &o.currency);
+    let discount_aud = (gross_aud - o.total_aud).max(0);
+    let cash = if o.status == "invoiced" { ledger::ACCOUNTS_RECEIVABLE } else { ledger::STRIPE_BALANCE };
+    if o.status == "paid" || o.status == "invoiced" {
+        let src = id.to_string();
+        let mut lines = ledger::order_lines(o.total_aud + discount_aud, discount_aud, cash);
+        lines.push((ledger::COGS, cogs));
+        lines.push((ledger::INVENTORY, -cogs));
+        ledger::post(tx, "order", &src, None, &format!("Order #{number}"), &lines).await?;
+    }
+    event(tx, id, "created", json!({"status": o.status, "total": o.total, "currency": o.currency, "channel": o.channel}), ctx).await?;
 
     if let Some(did) = o.discount_id {
         sqlx::query(
@@ -183,6 +230,8 @@ pub async fn create(
             .bind(hold as i32)
             .execute(&mut **tx)
             .await?;
+            ledger::post(tx, "commission", &id.to_string(), None, "Affiliate commission",
+                &[(ledger::COMMISSION, amount), (ledger::COMMISSION_PAYABLE, -amount)]).await?;
         }
     }
 
@@ -201,6 +250,18 @@ pub async fn create(
     )
     .await?;
     Ok((id, number))
+}
+
+/// Order timeline entry (FINANCE.md order_events). Call on every status change.
+pub async fn event(conn: &mut sqlx::PgConnection, order_id: Uuid, kind: &str, data: Value, ctx: &AuditCtx) -> AppResult<()> {
+    sqlx::query("INSERT INTO order_events (order_id, type, data, actor) VALUES ($1,$2,$3,$4)")
+        .bind(order_id)
+        .bind(kind)
+        .bind(data)
+        .bind(ctx.actor_email.as_deref().unwrap_or(ctx.actor_type))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 pub async fn send_confirmation(state: &AppState, o: &NewOrder, number: i64) {

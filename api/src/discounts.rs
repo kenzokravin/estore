@@ -42,6 +42,8 @@ pub struct Line {
     pub unit: i64, // in cart currency
     pub qty: i32,
     pub on_sale: bool,
+    /// On a live sale with "block all codes" — never eligible for a code.
+    pub code_blocked: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -160,10 +162,13 @@ pub async fn evaluate(
             "collections" => in_collections.contains(&l.product_id),
             _ => true,
         })
-        .filter(|l| !(d.exclude_sale && l.on_sale))
+        .filter(|l| !(d.exclude_sale && l.on_sale) && !l.code_blocked)
         .map(|l| l.unit * l.qty as i64)
         .sum();
     if eligible == 0 && d.kind != "free_shipping" {
+        if lines.iter().all(|l| l.code_blocked) {
+            return Err(AppError::unprocessable("code_not_combinable", "Codes can't be used on sale items"));
+        }
         return Err(invalid("No items in your bag qualify for this code"));
     }
 

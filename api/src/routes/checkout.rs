@@ -87,6 +87,7 @@ fn snapshot(priced: &PricedCart, currency: &str) -> NewOrder {
                 qty: l.qty,
                 unit: l.unit,
                 line: l.unit * l.qty as i64,
+                sale_id: l.sale.as_ref().map(|s| s.sale_id),
             })
             .collect(),
         ..Default::default()

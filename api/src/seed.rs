@@ -230,6 +230,21 @@ pub async fn demo(db: &PgPool) -> anyhow::Result<()> {
         }
     }
 
+    // Opening stock + demo landed costs (~38 % of retail) so finance/loss-check have data.
+    sqlx::query("INSERT INTO stock_movements (variant_id, qty, reason, ref_type, actor) SELECT id, stock, 'initial', 'seed', 'seed' FROM variants WHERE stock <> 0")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO variant_costs (variant_id, avg_cost_aud) SELECT id, price * 38 / 100 FROM variants ON CONFLICT DO NOTHING")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO ledger_entries (account, debit, credit, source_type, source_id, memo)
+         SELECT 'inventory', sum(stock * price * 38 / 100), 0, 'opening', 'seed', 'Opening stock' FROM variants
+         UNION ALL SELECT 'bank', 0, sum(stock * price * 38 / 100), 'opening', 'seed', 'Opening stock' FROM variants",
+    )
+    .execute(&mut *tx)
+    .await?;
+
     // JPY override example: a clean ¥ price on the polo.
     sqlx::query(
         "INSERT INTO variant_prices (variant_id, currency, price)

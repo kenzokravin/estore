@@ -220,17 +220,7 @@ async fn apply_code(
             ));
         }
     }
-    let lines: Vec<Line> = priced
-        .lines
-        .iter()
-        .map(|l| Line {
-            product_id: l.variant.product_id,
-            aud_unit: l.aud_unit,
-            unit: l.unit,
-            qty: l.qty,
-            on_sale: l.variant.compare_at.is_some_and(|c| c > l.variant.price),
-        })
-        .collect();
+    let lines: Vec<Line> = priced.lines.iter().map(|l| l.discount_line()).collect();
     let buyer = Buyer {
         customer_id: c.as_ref().map(|c| c.id),
         email: c.as_ref().map(|c| c.email.as_str()),

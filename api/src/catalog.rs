@@ -131,6 +131,8 @@ pub struct Pricing {
     pub currency: String,
     pub org: Option<OrgPricing>,
     overrides: HashMap<Uuid, (i64, Option<i64>)>,
+    /// Live sales per variant.
+    sales: HashMap<Uuid, Vec<money::SaleRule>>,
 }
 
 impl Pricing {
@@ -154,8 +156,40 @@ impl Pricing {
             }
             None => None,
         };
-        Ok(Self { fx, currency: currency.to_string(), org, overrides: HashMap::new() })
+        let rows: Vec<(Uuid, Uuid, String, i64, bool)> = sqlx::query_as(
+            "SELECT s.variant_id, sa.id, sa.type, sa.value, sa.block_codes
+             FROM sale_variant_snapshot s JOIN sales sa ON sa.id = s.sale_id WHERE sa.status = 'live'",
+        )
+        .fetch_all(db)
+        .await?;
+        let mut sales: HashMap<Uuid, Vec<money::SaleRule>> = HashMap::new();
+        for (vid, sale_id, kind, value, block_codes) in rows {
+            sales.entry(vid).or_default().push(money::SaleRule { sale_id, kind, value, block_codes });
+        }
+        Ok(Self { fx, currency: currency.to_string(), org, overrides: HashMap::new(), sales })
     }
+
+    /// Operator contract price in AUD, if any.
+    fn contract_aud(&self, v: &VariantRow) -> Option<i64> {
+        self.org.as_ref().map(|o| match o.prices.get(&v.id) {
+            Some((p, _)) => *p,
+            None => v.price * (100 - o.discount_pct as i64) / 100,
+        })
+    }
+
+    /// Effective price in the request currency (S1: the one place prices are decided).
+    pub fn effective(&self, v: &VariantRow) -> money::Effective {
+        let (list, cmp) = money::resolve(&self.fx, v.price, v.compare_at, self.overrides.get(&v.id).copied(), &self.currency);
+        let contract = self.contract_aud(v).map(|c| self.fx.convert(c, &self.currency));
+        let sales = self.sales.get(&v.id).map(Vec::as_slice).unwrap_or_default();
+        money::effective(&self.fx, list.amount, cmp.map(|c| c.amount), contract, sales, &self.currency)
+    }
+
+    /// The live sale setting this variant's price, if any.
+    pub fn sale_of(&self, v: &VariantRow) -> Option<money::SaleRule> {
+        self.effective(v).sale
+    }
+
 
     /// Preload per-currency overrides for these variants.
     pub async fn preload(&mut self, db: &PgPool, variant_ids: &[Uuid]) -> AppResult<()> {
@@ -173,15 +207,10 @@ impl Pricing {
         Ok(())
     }
 
-    /// AUD unit price before currency conversion (org pricing applied).
+    /// Effective AUD unit price (contract and live sales applied) — for AUD totals/thresholds.
     pub fn aud_unit(&self, v: &VariantRow) -> i64 {
-        match &self.org {
-            Some(o) => match o.prices.get(&v.id) {
-                Some((p, _)) => *p,
-                None => v.price * (100 - o.discount_pct as i64) / 100,
-            },
-            None => v.price,
-        }
+        let sales = self.sales.get(&v.id).map(Vec::as_slice).unwrap_or_default();
+        money::effective(&self.fx, v.price, v.compare_at, self.contract_aud(v), sales, money::BASE).price
     }
 
     pub fn moq(&self, variant_id: Uuid) -> i32 {
@@ -189,13 +218,8 @@ impl Pricing {
     }
 
     pub fn variant(&self, v: &VariantRow) -> (Money, Option<Money>) {
-        if self.org.is_some() {
-            let unit = self.aud_unit(v);
-            let p = Money::new(self.fx.convert(unit, &self.currency), &self.currency);
-            let c = (unit < v.price).then(|| Money::new(self.fx.convert(v.price, &self.currency), &self.currency));
-            return (p, c);
-        }
-        money::resolve(&self.fx, v.price, v.compare_at, self.overrides.get(&v.id).copied(), &self.currency)
+        let e = self.effective(v);
+        (Money::new(e.price, &self.currency), e.compare_at.map(|c| Money::new(c, &self.currency)))
     }
 }
 

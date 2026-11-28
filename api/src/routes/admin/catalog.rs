@@ -160,6 +160,18 @@ fn draft() -> String {
     "draft".into()
 }
 
+async fn log_price(conn: &mut PgConnection, vid: Uuid, cur: &str, old: Option<i64>, new: Option<i64>, actor: &str) -> AppResult<()> {
+    sqlx::query("INSERT INTO price_history (variant_id, currency, old_amount, new_amount, actor) VALUES ($1,$2,$3,$4,$5)")
+        .bind(vid)
+        .bind(cur)
+        .bind(old)
+        .bind(new)
+        .bind(actor)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 pub fn slugify(s: &str) -> String {
     let mut out = String::new();
     for ch in s.trim().to_lowercase().chars() {
@@ -321,7 +333,18 @@ async fn get_product(State(st): State<AppState>, a: AdminUser, Path(id): Path<Uu
     Ok(Json(load_product(&mut conn, id).await?))
 }
 
-async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn) -> AppResult<()> {
+async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &str) -> AppResult<()> {
+    // Snapshot prices/stock to log price_history + stock movements for editor changes.
+    let old: Vec<(Uuid, i64, i32)> = sqlx::query_as("SELECT id, price, stock FROM variants WHERE product_id = $1")
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let old_over: Vec<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT vp.variant_id, vp.currency, vp.price FROM variant_prices vp JOIN variants v ON v.id = vp.variant_id WHERE v.product_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
     sqlx::query("DELETE FROM product_options WHERE product_id = $1").bind(id).execute(&mut *conn).await?;
     for (i, o) in p.options.iter().enumerate() {
         sqlx::query("INSERT INTO product_options (product_id, name, vals, position) VALUES ($1,$2,$3,$4)")
@@ -373,6 +396,25 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn) -> AppRe
         .bind(i as i32)
         .fetch_one(&mut *conn)
         .await?;
+        let prev = old.iter().find(|o| o.0 == vid);
+        if prev.map(|o| o.1) != Some(v.price) {
+            log_price(conn, vid, "AUD", prev.map(|o| o.1), Some(v.price), actor).await?;
+        }
+        let delta = v.stock - prev.map(|o| o.2).unwrap_or(0);
+        crate::stock::record(conn, &crate::stock::Move {
+            variant_id: vid, qty: delta, reason: if prev.is_some() { "count" } else { "initial" },
+            ref_type: Some("product_editor"), ref_id: None, unit_cost_aud: None, note: None, actor,
+        }).await?;
+        let new_list = v.prices.list();
+        for (cur, old_amt) in old_over.iter().filter(|o| o.0 == vid).map(|o| (o.1.clone(), o.2)) {
+            let new_amt = new_list.iter().find(|x| x.currency == cur).map(|x| x.price);
+            if new_amt != Some(old_amt) {
+                log_price(conn, vid, &cur, Some(old_amt), new_amt, actor).await?;
+            }
+        }
+        for pr in new_list.iter().filter(|x| !old_over.iter().any(|o| o.0 == vid && o.1 == x.currency)) {
+            log_price(conn, vid, &pr.currency, None, Some(pr.price), actor).await?;
+        }
         sqlx::query("DELETE FROM variant_prices WHERE variant_id = $1").bind(vid).execute(&mut *conn).await?;
         for pr in &v.prices.list() {
             sqlx::query("INSERT INTO variant_prices (variant_id, currency, price, compare_at) VALUES ($1,$2,$3,$4)")
@@ -444,7 +486,7 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
     .bind(p.sort)
     .fetch_one(&mut *tx)
     .await?;
-    write_nested(&mut tx, pid, &p).await?;
+    write_nested(&mut tx, pid, &p, &a.email).await?;
     let after = load_product(&mut tx, pid).await?;
     let action = if before.is_some() { "product.update" } else { "product.create" };
     audit::record(&mut tx, &a.ctx(), action, "product", Some(pid.to_string()), before, Some(after.clone())).await?;
