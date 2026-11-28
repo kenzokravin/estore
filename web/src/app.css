@@ -21,7 +21,7 @@
 
 	--gutter: clamp(16px, 4vw, 48px);
 	--max: 1440px;
-	--header-h: 38px; /* was 64px; 40% thinner */
+	--header-h: 32px; /* 8px top/bottom around 15px logo + 1px rule */
 	--rule: 1px solid var(--grey-3);
 	--rule-ink: 1px solid var(--ink);
 	--radius: 2px;
