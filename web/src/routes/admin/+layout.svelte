@@ -39,8 +39,10 @@
 				{/each}
 			</nav>
 			<div class="me">
+				{#if data.me.totp_required}<p class="label warn">2FA setup required</p>{/if}
 				<p class="label">{data.me.role}</p>
 				<p class="email">{data.me.email}</p>
+				<a class="label out" href="/admin/security">Security</a>
 				<button class="label out" onclick={logout}>Sign Out</button>
 			</div>
 		</aside>
@@ -115,7 +117,12 @@
 		word-break: break-all;
 		margin: 4px 0 8px !important;
 	}
+	.warn {
+		color: var(--danger);
+	}
 	.out {
+		display: inline-block;
+		margin-right: 12px;
 		border: 0;
 		background: none;
 		padding: 0;

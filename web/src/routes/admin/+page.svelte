@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import Star from '$lib/components/Star.svelte';
 	import { adm, qs } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
@@ -24,8 +24,9 @@
 		busy = true;
 		err = null;
 		try {
-			await adm.post('/login', { email, password, totp: totp || undefined });
-			await invalidateAll();
+			const r = await adm.post<{ totp_required?: boolean }>('/login', { email, password, totp: totp || undefined });
+			if (r?.totp_required) await goto('/admin/security/totp', { invalidateAll: true });
+			else await invalidateAll();
 		} catch (x) {
 			if (x instanceof ApiFail && x.code === 'totp_required') needTotp = true;
 			// Same message for unknown user / bad password: don't leak which.
@@ -70,7 +71,7 @@
 			<label class="field"><span>Email</span><input type="email" required autocomplete="username" bind:value={email} /></label>
 			<label class="field"><span>Password</span><input type="password" required autocomplete="current-password" bind:value={password} /></label>
 			{#if needTotp}
-				<label class="field"><span>Authenticator Code</span><input inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" bind:value={totp} /></label>
+				<label class="field"><span>Authenticator Code</span><input inputmode="numeric" pattern={'[0-9]{6}'} maxlength="6" autocomplete="one-time-code" bind:value={totp} /></label>
 			{/if}
 			{#if err}<p class="notice err" role="alert">{err}</p>{/if}
 			<button class="btn block" disabled={busy}>{busy ? 'Signing In…' : 'Sign In'}</button>

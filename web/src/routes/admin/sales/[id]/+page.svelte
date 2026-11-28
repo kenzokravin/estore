@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { adm, qs } from '$lib/admin/api';
+	import { ApiFail } from '$lib/client';
 	import { load, loadPost } from '$lib/admin/mock';
 	import { aud, cents, dollars, dt, isoToSyd, sydToIso, sydZone } from '$lib/admin/fmt';
 	import { canWrite } from '$lib/admin/roles';
@@ -80,7 +81,7 @@
 	// Re-run the loss check whenever pricing or scope changes (debounced).
 	$effect(() => {
 		if (!s) return;
-		const body = JSON.stringify({ type: s.type, value: s.value, targets: s.targets });
+		const body = JSON.stringify({ type: s.type, value: s.value, targets: s.targets, block_codes: s.block_codes, exclude_variant_ids: s.exclude_variant_ids });
 		const t = setTimeout(() => {
 			checking = true;
 			loadPost<LossCheck>('/sales/preview', JSON.parse(body), data.demo)
@@ -135,10 +136,13 @@
 				goto(`/admin/sales/${r.id}`, { replaceState: true, noScroll: true });
 				return r.id;
 			}
+			const wasScheduled = s!.status === 'scheduled';
 			await adm.put(`/sales/${id}`, s);
+			// API drops an edited scheduled sale back to draft so the loss check is re-confirmed.
+			if (wasScheduled) s!.status = 'draft';
 			return id;
 		} catch (x) {
-			err = (x as Error).message;
+			err = x instanceof ApiFail && x.status === 409 ? 'This sale is live — end the sale to edit it.' : (x as Error).message;
 			return null;
 		}
 	}
@@ -208,6 +212,8 @@
 			</div>
 		{/if}
 	</header>
+	{#if s?.status === 'scheduled' && step === 'edit'}<p class="notice" role="status">This sale is scheduled. Saving any change moves it back to <strong>Draft</strong> — you’ll need to review and confirm again.</p>{/if}
+	{#if s?.status === 'live'}<p class="notice">This sale is live and locked. End the sale to change it.</p>{/if}
 	{#if err}<p class="notice err" role="alert">{err}</p>{/if}
 	{#if msg}<p class="notice ok" role="status">{msg}</p>{/if}
 

@@ -33,6 +33,7 @@ export type LossRow = {
 	flag: 'ok' | 'thin' | 'loss';
 	worst_case_margin_aud: number;
 	stock: number;
+	excluded?: boolean;
 };
 
 export type LossCheck = {

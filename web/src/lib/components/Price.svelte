@@ -2,12 +2,14 @@
 	import type { Money } from '$lib/types';
 	let { price, compare = null, size = 'md' }: { price: Money; compare?: Money | null; size?: 'sm' | 'md' | 'lg' } = $props();
 	const onSale = $derived(!!compare && compare.amount > price.amount);
+	// Only add the ISO code when the symbol is ambiguous ("$", "¥"); "US$", "NZ$" already say it.
+	const showCode = $derived(!/[A-Z]/.test(price.formatted));
 </script>
 
 <span class="price {size}" class:sale={onSale}>
 	<span class="now">{price.formatted}</span>
 	{#if onSale && compare}<s class="was" aria-label="Was {compare.formatted}">{compare.formatted}</s>{/if}
-	<span class="cur">{price.currency}</span>
+	{#if showCode}<span class="cur">{price.currency}</span>{/if}
 </span>
 
 <style>

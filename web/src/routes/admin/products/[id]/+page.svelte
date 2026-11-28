@@ -378,6 +378,8 @@
 		background: var(--grey-1);
 	}
 	figure input {
+		width: 100%;
+		min-width: 0;
 		height: 32px;
 		font-size: 12px;
 		border: 1px solid var(--grey-3);

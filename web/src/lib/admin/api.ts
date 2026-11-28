@@ -12,7 +12,11 @@ async function guard<T>(p: Promise<T>): Promise<T> {
 	try {
 		return await p;
 	} catch (e) {
-		if (e instanceof ApiFail && (e.status === 401 || e.status === 404) && !redirecting) {
+		if (e instanceof ApiFail && e.status === 403 && e.code === 'totp_enrollment_required' && !redirecting) {
+			redirecting = true;
+			await goto('/admin/security/totp');
+			redirecting = false;
+		} else if (e instanceof ApiFail && (e.status === 401 || e.status === 404) && !redirecting) {
 			const alive = await call('GET', '/api/admin/me').then(
 				() => true,
 				(x) => !(x instanceof ApiFail && (x.status === 401 || x.status === 404))

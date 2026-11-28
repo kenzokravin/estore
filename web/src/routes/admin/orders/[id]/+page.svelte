@@ -32,6 +32,7 @@
 	let msg = $state<string | null>(null);
 	let carrier = $state('Australia Post');
 	let tracking = $state('');
+	let shipCost = $state('');
 	let histKey = $state(0);
 
 	const refresh = (cur: string) =>
@@ -47,7 +48,7 @@
 		e.preventDefault();
 		err = null;
 		try {
-			await adm.post(`/orders/${id}/ship`, { carrier, tracking });
+			await adm.post(`/orders/${id}/ship`, { carrier, tracking, shipping_cost_aud: shipCost.trim() ? Math.round(Number(shipCost) * 100) : undefined });
 			msg = 'Marked shipped — customer emailed with tracking.';
 			await refresh(id);
 			histKey++;
@@ -58,8 +59,8 @@
 	async function refund() {
 		if (!confirm(`Refund order #${o?.number} in full via Stripe? Affiliate commission will be reversed.`)) return;
 		try {
-			await adm.post(`/orders/${id}/refund`, {});
-			msg = 'Refund issued.';
+			const r = await adm.post<{ status: 'processed' | 'pending'; needs_approval?: boolean }>(`/orders/${id}/refund`, { restock: true });
+			msg = r.status === 'pending' ? 'Refund requested — pending owner approval (see Returns).' : 'Refund issued.';
 			await refresh(id);
 			histKey++;
 		} catch (x) {
@@ -75,7 +76,7 @@
 			<div class="actions">
 				{#if o.radar_risk_level}<span class="risk {o.radar_risk_level}" title="Stripe Radar score {o.radar_risk_score ?? '—'}">Radar: {o.radar_risk_level}{o.radar_risk_score != null ? ` · ${o.radar_risk_score}` : ''}</span>{/if}
 				<span class="pill {o.status}">{o.status}</span>
-				{#if data.me?.role === 'owner' && o.status !== 'refunded'}<button class="btn ghost a-btn" onclick={refund}>Refund</button>{/if}
+				{#if (data.me?.role === 'owner' || data.me?.role === 'fulfilment') && o.status !== 'refunded'}<button class="btn ghost a-btn" onclick={refund}>Refund</button>{/if}
 			</div>
 		{/if}
 	</header>
@@ -104,6 +105,7 @@
 						<div class="a-row">
 							<label class="field"><span>Carrier</span><select bind:value={carrier}><option>Australia Post</option><option>StarTrack</option><option>Other</option></select></label>
 							<label class="field"><span>Tracking Number</span><input required bind:value={tracking} class="mono" /></label>
+							<label class="field"><span>Actual Postage (AUD, optional)</span><input inputmode="decimal" bind:value={shipCost} class="mono" placeholder="e.g. 11.40" /></label>
 						</div>
 						<div><button class="btn">Mark Shipped & Email Customer</button></div>
 					</form>

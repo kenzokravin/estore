@@ -12,10 +12,15 @@
 		org: { id: string; name: string; role: string } | null;
 		affiliate: { code: string; status: string } | null;
 	};
-	type Order = { number: string; placed_at: string; status: string; total: Money; items: number; tracking: string | null };
+	type Order = { id: string; number: string; placed_at: string; status: string; total: Money; items: number; tracking: string | null };
+	type Ret = { id: string; order_number: number | string; status: string; reason: string | null; created_at: string };
 
 	let me = $state<Me | null>(null);
 	let orders = $state<Order[]>([]);
+	let returns = $state<Ret[]>([]);
+	let returning = $state<Order | null>(null);
+	let returnReason = $state('');
+	let returnMsg = $state<string | null>(null);
 	let loading = $state(true);
 	let tab = $state<'login' | 'register' | 'magic'>('login');
 	let email = $state('');
@@ -29,6 +34,7 @@
 		try {
 			me = await call<Me>('GET', '/api/account/me');
 			orders = (await call<{ items: Order[] }>('GET', '/api/account/orders')).items;
+			returns = (await call<{ items: Ret[] }>('GET', '/api/account/returns').catch(() => ({ items: [] as Ret[] }))).items;
 		} catch {
 			me = null;
 		} finally {
@@ -56,6 +62,24 @@
 		}
 	}
 
+	const RETURNABLE = ['paid', 'shipped', 'delivered'];
+	const returnFor = (o: Order) => returns.find((r) => String(r.order_number) === String(o.number));
+	const RET_LABEL: Record<string, string> = { requested: 'Return Requested', pending: 'Pending Review', approved: 'Approved', received: 'Received', refunded: 'Refunded', processed: 'Refunded', rejected: 'Declined' };
+	async function requestReturn(e: SubmitEvent) {
+		e.preventDefault();
+		if (!returning) return;
+		try {
+			// Whole-order return; per-line returns need order_item ids from the api.
+			await call('POST', '/api/account/returns', { order_id: returning.id, items: [], reason: returnReason });
+			returnMsg = `Return requested for #${returning.number}. We'll email you a return label once it's reviewed.`;
+			returning = null;
+			returnReason = '';
+			returns = (await call<{ items: Ret[] }>('GET', '/api/account/returns')).items;
+		} catch (err) {
+			returnMsg = err instanceof ApiFail ? err.message : 'Could not request a return.';
+		}
+	}
+
 	async function logout() {
 		await call('POST', '/api/account/logout').catch(() => {});
 		me = null;
@@ -75,7 +99,7 @@
 				<h2 class="h">Orders</h2>
 				{#if orders.length}
 					<table>
-						<thead class="label"><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Total</th></tr></thead>
+						<thead class="label"><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Total</th><th></th></tr></thead>
 						<tbody>
 							{#each orders as o (o.number)}
 								<tr>
@@ -83,10 +107,22 @@
 									<td>{new Date(o.placed_at).toLocaleDateString('en-AU')}</td>
 									<td><span class="label">{o.status}</span>{#if o.tracking}<br /><span class="mono small">{o.tracking}</span>{/if}</td>
 									<td class="r mono">{o.total.formatted}</td>
+									<td class="r">
+										{#if returnFor(o)}<span class="label">{RET_LABEL[returnFor(o)!.status] ?? returnFor(o)!.status}</span>
+										{:else if RETURNABLE.includes(o.status)}<button class="link label" onclick={() => (returning = o)}>Return</button>{/if}
+									</td>
 								</tr>
 							{/each}
 						</tbody>
 					</table>
+					{#if returnMsg}<p class="notice ok" role="status">{returnMsg}</p>{/if}
+					{#if returning}
+						<form class="ret" onsubmit={requestReturn}>
+							<p><strong>Return order #{returning.number}</strong> — unworn items within 30 days. Refunds go back to your original payment method once we receive the items.</p>
+							<label class="field"><span>Reason</span><select required bind:value={returnReason}><option value="" disabled>Select…</option><option>Wrong size</option><option>Not as described</option><option>Faulty</option><option>Changed my mind</option></select></label>
+							<div class="retrow"><button class="btn">Request Return</button><button type="button" class="btn ghost" onclick={() => (returning = null)}>Cancel</button></div>
+						</form>
+					{/if}
 				{:else}
 					<p class="muted">No orders yet. <a href="/shop">Start shopping</a>.</p>
 				{/if}
@@ -208,6 +244,28 @@
 	}
 	.r {
 		text-align: right;
+	}
+	.link {
+		border: 0;
+		background: none;
+		padding: 0;
+		cursor: pointer;
+		text-decoration: underline;
+		color: var(--ink);
+	}
+	.ret {
+		margin-top: 20px;
+		padding: 20px;
+		background: var(--grey-1);
+		display: grid;
+		gap: 14px;
+	}
+	.ret p {
+		margin: 0;
+	}
+	.retrow {
+		display: flex;
+		gap: 8px;
 	}
 	.small {
 		font-size: 11px;

@@ -15,6 +15,7 @@
     "@sveltejs/kit": "^2.20.0",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
     "svelte": "^5.20.0",
     "svelte-check": "^4.1.0",
     "typescript": "^5.7.0",
@@ -30,7 +31,8 @@
     "@tiptap/extension-link": "^2.11.0",
     "@tiptap/extension-youtube": "^2.11.0",
     "@tiptap/pm": "^2.11.0",
-    "@tiptap/starter-kit": "^2.11.0"
+    "@tiptap/starter-kit": "^2.11.0",
+    "qrcode": "^1.5.4"
   },
   "allowScripts": {
     "esbuild@0.25.12": true
