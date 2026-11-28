@@ -188,7 +188,7 @@
 		font-family: var(--font-body);
 		font-variant-numeric: tabular-nums;
 		font-size: 12px;
-		font-weight: 700;
+		font-weight: 600;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
 		position: relative;
