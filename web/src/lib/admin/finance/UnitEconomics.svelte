@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
 	import { aud, num, pct } from '../fmt';
@@ -29,20 +30,20 @@
 {#if err}<p class="notice err">{err}</p>{/if}
 {#if u}
 	<div class="kpis">
-		<div><p class="label">AOV</p><p class="k">{aud(u.aov_aud)}</p></div>
-		<div><p class="label">Units / Order</p><p class="k">{u.units_per_order.toFixed(2)}</p></div>
-		<div><p class="label">COGS / Order</p><p class="k">{aud(u.cogs_per_order_aud)}</p></div>
-		<div><p class="label">Gross Margin</p><p class="k">{pct(u.gross_margin_pct)}</p></div>
-		<div><p class="label">Contribution / Order</p><p class="k">{aud(u.contribution_per_order_aud)}</p></div>
-		<div><p class="label">LTV</p><p class="k">{aud(u.ltv_aud)}</p><p class="d">avg lifetime contribution</p></div>
-		<div><p class="label">Repeat Rate</p><p class="k">{pct(u.repeat_rate_pct)}</p></div>
-		<div><p class="label">CAC Payback</p><p class="k">{u.payback_months == null ? '—' : `${u.payback_months.toFixed(1)} mo`}</p></div>
+		<div><p class="label">AOV<Info term="aov" /></p><p class="k">{aud(u.aov_aud)}</p></div>
+		<div><p class="label">Units / Order<Info term="units_per_order" /></p><p class="k">{u.units_per_order.toFixed(2)}</p></div>
+		<div><p class="label">COGS / Order<Info term="cogs_per_order" /></p><p class="k">{aud(u.cogs_per_order_aud)}</p></div>
+		<div><p class="label">Gross Margin<Info term="gross_margin" /></p><p class="k">{pct(u.gross_margin_pct)}</p></div>
+		<div><p class="label">Contribution / Order<Info term="contribution_per_order" /></p><p class="k">{aud(u.contribution_per_order_aud)}</p></div>
+		<div><p class="label">LTV<Info term="ltv" /></p><p class="k">{aud(u.ltv_aud)}</p><p class="d">avg lifetime contribution</p></div>
+		<div><p class="label">Repeat Rate<Info term="repeat_rate" /></p><p class="k">{pct(u.repeat_rate_pct)}</p></div>
+		<div><p class="label">CAC Payback<Info term="payback" /></p><p class="k">{u.payback_months == null ? '—' : `${u.payback_months.toFixed(1)} mo`}</p></div>
 	</div>
 	<div class="two">
 		<section class="a-card">
 			<h2>CAC by Channel</h2>
 			<table class="a-table">
-				<thead><tr><th>Channel</th><th class="r">Spend</th><th class="r">New Customers</th><th class="r">CAC</th><th class="r">LTV : CAC</th></tr></thead>
+				<thead><tr><th>Channel<Info term="channel" /></th><th class="r">Spend</th><th class="r">New Customers<Info term="first_touch" /></th><th class="r">CAC<Info term="cac" /></th><th class="r">LTV : CAC<Info term="ltv_cac" /></th></tr></thead>
 				<tbody>
 					{#each u.cac_by_channel as c (c.channel)}
 						<tr>

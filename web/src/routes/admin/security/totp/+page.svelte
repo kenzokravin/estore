@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { adm } from '$lib/admin/api';
@@ -80,7 +81,7 @@
 	{:else}
 	<div class="steps">
 		<section class="a-card">
-			<h2>1 · Scan</h2>
+			<h2>1 · Scan<Info term="totp" /></h2>
 			<p>Open Google Authenticator, 1Password, Authy or similar and scan this code.</p>
 			<div class="qr">
 				{#if qr}<img src={qr} alt="QR code for your authenticator app" width="220" height="220" />{:else}<span class="star"><Star /></span>{/if}

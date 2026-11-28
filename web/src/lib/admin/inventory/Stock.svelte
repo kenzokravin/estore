@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm, qs } from '../api';
 	import { load } from '../mock';
 	import { aud, cents, dollars, num } from '../fmt';
@@ -66,8 +67,8 @@
 
 <div class="kpis">
 	<div><p class="label">Units On Hand</p><p class="k">{num(totals.units)}</p></div>
-	<div><p class="label">Stock Value (Landed)</p><p class="k">{aud(totals.value_aud)}</p></div>
-	<div><p class="label">Low Stock</p><p class="k" class:down={totals.low_count > 0}>{totals.low_count}</p><p class="d">daily email to ops</p></div>
+	<div><p class="label">Stock Value (Landed)<Info term="stock_value" /></p><p class="k">{aud(totals.value_aud)}</p></div>
+	<div><p class="label">Low Stock<Info term="low_stock" /></p><p class="k" class:down={totals.low_count > 0}>{totals.low_count}</p><p class="d">daily email to ops</p></div>
 </div>
 <div class="a-filters">
 	<label class="field"><span>Search</span><input bind:value={q} placeholder="SKU or product" /></label>
@@ -94,7 +95,7 @@
 
 <div class="scroll">
 	<table class="a-table">
-		<thead><tr><th>Variant</th><th>SKU</th><th class="r">Stock</th><th class="r">Low At</th><th class="r">Sold 30d</th><th class="r">Days Cover</th><th class="r">Avg Landed</th><th class="r">Manual Cost</th><th class="r">Value</th><th></th></tr></thead>
+		<thead><tr><th>Variant<Info term="variant" /></th><th>SKU<Info term="sku" /></th><th class="r">Stock</th><th class="r">Low At<Info term="low_stock" /></th><th class="r">Sold 30d</th><th class="r">Days Cover<Info term="days_cover" /></th><th class="r">Avg Landed<Info term="weighted_avg_cost" /></th><th class="r">Manual Cost<Info term="manual_cost" /></th><th class="r">Value<Info term="stock_value" /></th><th></th></tr></thead>
 		<tbody>
 			{#each rows as r (r.variant_id)}
 				<tr>

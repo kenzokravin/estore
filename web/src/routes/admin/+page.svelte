@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import Star from '$lib/components/Star.svelte';
 	import { adm, qs } from '$lib/admin/api';
@@ -97,13 +98,13 @@
 				<div><p class="label">Revenue</p><p class="kpi">{stats.totals.revenue.formatted}</p></div>
 				<div><p class="label">Orders</p><p class="kpi">{stats.totals.orders}</p></div>
 				<div><p class="label">Visits</p><p class="kpi">{stats.totals.visits.toLocaleString()}</p></div>
-				<div><p class="label">Conversion</p><p class="kpi">{(stats.totals.conversion * 100).toFixed(2)}%</p></div>
+				<div><p class="label">Conversion<Info term="conversion" /></p><p class="kpi">{(stats.totals.conversion * 100).toFixed(2)}%</p></div>
 			</div>
 
 			<section class="a-card">
-				<h2>Where Sales Come From</h2>
+				<h2>Where Sales Come From<Info term="attribution" /></h2>
 				<table class="a-table">
-					<thead><tr><th>Channel</th><th>Source</th><th class="r">Visits</th><th class="r">Orders</th><th class="r">Revenue</th><th style="width:28%"></th></tr></thead>
+					<thead><tr><th>Channel<Info term="channel" /></th><th>Source<Info term="source" /></th><th class="r">Visits</th><th class="r">Orders</th><th class="r">Revenue</th><th style="width:28%"></th></tr></thead>
 					<tbody>
 						{#each stats.by_channel as r (r.channel + r.source)}
 							<tr>
@@ -122,7 +123,7 @@
 			<section class="a-card" style="margin-top:20px">
 				<h2>Affiliate Sales</h2>
 				<table class="a-table">
-					<thead><tr><th>Code</th><th>Affiliate</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Commission</th></tr></thead>
+					<thead><tr><th>Code</th><th>Affiliate</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Commission<Info term="commission" /></th></tr></thead>
 					<tbody>
 						{#each stats.affiliates as a (a.code)}
 							<tr><td class="mono">{a.code}</td><td>{a.name}</td><td class="r mono">{a.orders}</td><td class="r mono">{a.revenue.formatted}</td><td class="r mono">{a.commission.formatted}</td></tr>

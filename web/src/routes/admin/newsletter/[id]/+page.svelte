@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -132,9 +133,9 @@
 				<section class="a-card">
 					<h2>Envelope</h2>
 					<label class="field"><span>Subject</span><input bind:value={c.subject} disabled={locked} /><span class="counter" class:over={c.subject.length > 60}>{c.subject.length} / 60</span></label>
-					<label class="field"><span>Preheader</span><input bind:value={c.preheader} disabled={locked} placeholder="Shown after the subject in inboxes" /></label>
+					<label class="field"><span>Preheader<Info term="preheader" /></span><input bind:value={c.preheader} disabled={locked} placeholder="Shown after the subject in inboxes" /></label>
 					<label class="field">
-						<span>Segment</span>
+						<span>Segment<Info term="nl_segment" /></span>
 						<select bind:value={c.segment} disabled={locked}>
 							<option value="all">All Subscribers</option>
 							<option value="customers">Customers</option>
@@ -201,7 +202,7 @@
 						</div>
 						<label class="field"><span>Schedule (optional)</span><input type="datetime-local" bind:value={sendAt} /></label>
 						<button class="btn" onclick={send}>{sendAt ? 'Schedule Campaign' : 'Send Now'}</button>
-						<p class="hint">Unsubscribe link, physical address and List-Unsubscribe headers are added automatically. UTM tags are appended to links (utm_source=newsletter).</p>
+						<p class="hint">Unsubscribe link, physical address and List-Unsubscribe headers are added automatically. UTM tags<Info term="utm" /> are appended to links (utm_source=newsletter).</p>
 					</section>
 				{/if}
 			</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { page } from '$app/state';
 	import { qs } from '$lib/admin/api';
 	import { canWrite } from '$lib/admin/roles';
@@ -92,7 +93,7 @@
 		<div class="exports">
 			{#each [['pnl', 'Profit & Loss', 'One row per P&L line, current and prior period.'], ['ledger', 'General Ledger', 'Every ledger entry: date, account, debit, credit, source. Xero-friendly columns.'], ['expenses', 'Expenses', 'Date, contact, description, account, amount, tax amount, tax type — matches Xero bill import.']] as [k, t, d] (k)}
 				<section class="a-card">
-					<h2>{t}</h2>
+					<h2>{t}{#if k === 'ledger'}<Info term="ledger" />{:else}<Info term="csv_export" />{/if}</h2>
 					<p>{d}</p>
 					<a class="btn ghost a-btn" href="/api/admin/finance/export/{k}.csv{qs({ from, to })}">Download CSV</a>
 				</section>

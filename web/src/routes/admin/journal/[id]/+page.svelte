@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -122,7 +123,7 @@
 						<span>Publish At (leave empty for now)</span>
 						<input type="datetime-local" value={toLocal(p.publish_at)} onchange={(e) => (p!.publish_at = e.currentTarget.value ? new Date(e.currentTarget.value).toISOString() : null)} />
 					</label>
-					<label class="field"><span>Slug</span><input bind:value={p.slug} placeholder={slugify(p.title)} /></label>
+					<label class="field"><span>Slug<Info term="slug" /></span><input bind:value={p.slug} placeholder={slugify(p.title)} /></label>
 					<label class="field"><span>Author</span><input bind:value={p.author} /></label>
 					<label class="field">
 						<span>Tags (comma separated)</span>

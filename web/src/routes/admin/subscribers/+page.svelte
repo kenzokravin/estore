@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '$lib/admin/mock';
 	import { adm, qs } from '$lib/admin/api';
 
@@ -39,7 +40,7 @@
 	<div class="a-filters">
 		<label class="field"><span>Search</span><input bind:value={q} oninput={() => (pg = 1)} /></label>
 		<label class="field">
-			<span>Status</span>
+			<span>Status<Info term="double_opt_in" /></span>
 			<select bind:value={status} onchange={() => (pg = 1)}><option value="">All</option><option value="confirmed">Confirmed</option><option value="pending">Pending</option><option value="unsubscribed">Unsubscribed</option></select>
 		</label>
 	</div>

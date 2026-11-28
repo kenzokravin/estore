@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
+	import { SEGMENT_TERM } from '$lib/admin/glossary';
 	import { page } from '$app/state';
 	import { load } from '$lib/admin/mock';
 	import { aud, date, dt } from '$lib/admin/fmt';
@@ -33,16 +35,16 @@
 <div class="a-page">
 	<header class="a-head">
 		<div><p class="label"><a href="/admin/customers">Customers</a> / {c?.email ?? ''}</p><h1>{c?.name ?? c?.email ?? 'Customer'}</h1></div>
-		{#if c}<div class="actions"><span class="pill on">{c.rfm.segment}</span></div>{/if}
+		{#if c}<div class="actions"><span class="pill on">{c.rfm.segment}</span>{#if SEGMENT_TERM[c.rfm.segment]}<Info term={SEGMENT_TERM[c.rfm.segment]} />{/if}</div>{/if}
 	</header>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	{#if c}
 		<div class="kpis">
-			<div><p class="label">Lifetime Value</p><p class="k">{aud(c.ltv_aud)}</p></div>
+			<div><p class="label">Lifetime Value<Info term="customer_ltv" /></p><p class="k">{aud(c.ltv_aud)}</p></div>
 			<div><p class="label">Orders</p><p class="k">{c.orders.length}</p></div>
-			<div><p class="label">AOV</p><p class="k">{aud(c.aov_aud)}</p></div>
-			<div><p class="label">RFM</p><p class="k mono">{c.rfm.r}·{c.rfm.f}·{c.rfm.m}</p><p class="d">recency · frequency · monetary (1–5)</p></div>
-			<div><p class="label">Channel</p><p class="k sm">{c.first_channel ?? '—'}</p><p class="d">latest: {c.last_channel ?? '—'}</p></div>
+			<div><p class="label">AOV<Info term="aov" /></p><p class="k">{aud(c.aov_aud)}</p></div>
+			<div><p class="label">RFM<Info term="rfm" /></p><p class="k mono">{c.rfm.r}·{c.rfm.f}·{c.rfm.m}</p><p class="d">recency · frequency · monetary (1–5)</p></div>
+			<div><p class="label">Channel<Info term="first_touch" /></p><p class="k sm">{c.first_channel ?? '—'}</p><p class="d">latest<Info term="last_touch" />: {c.last_channel ?? '—'}</p></div>
 		</div>
 		<div class="a-grid">
 			<div class="a-stack">

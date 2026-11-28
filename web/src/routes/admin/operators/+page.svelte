@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
 	import { qs } from '$lib/admin/api';
@@ -18,13 +19,13 @@
 </script>
 
 <div class="a-page">
-	<header class="a-head"><div><p class="label">Partners</p><h1>Commercial Operators</h1></div></header>
+	<header class="a-head"><div><p class="label">Partners</p><h1>Commercial Operators<Info term="operator" /></h1></div></header>
 	<div class="chips">
 		{#each [['', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']] as [v, l] (v)}<button class:on={status === v} onclick={() => (status = v)}>{l}</button>{/each}
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	<table class="a-table">
-		<thead><tr><th>Business</th><th>ABN</th><th>Type</th><th>Status</th><th>Terms</th><th class="r">Members</th><th class="r">Orders</th><th class="r">Revenue</th></tr></thead>
+		<thead><tr><th>Business</th><th>ABN<Info term="abn" /></th><th>Type</th><th>Status</th><th>Terms<Info term="invoice_terms" /></th><th class="r">Members</th><th class="r">Orders</th><th class="r">Revenue</th></tr></thead>
 		<tbody>
 			{#each rows as o (o.id)}
 				<tr class="click" onclick={() => goto(`/admin/operators/${o.id}`)}>

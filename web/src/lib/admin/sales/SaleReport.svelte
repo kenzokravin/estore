@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { aud, num, pct } from '../fmt';
 	import Columns from '../Columns.svelte';
@@ -35,7 +36,7 @@
 		<div><p class="label">Units</p><p class="k">{num(r.units)}</p><p class="d">prior {num(r.prior_4wk.units)}</p></div>
 		<div><p class="label">Orders</p><p class="k">{num(r.orders)}</p></div>
 		<div><p class="label">Margin</p><p class="k">{aud(r.margin_aud)}</p><p class="d">{pct(r.margin_pct)} · prior {aud(r.prior_4wk.margin_aud)}</p></div>
-		<div><p class="label">Uplift vs Prior 4 Wks</p><p class="k" class:up={r.uplift_pct > 0} class:down={r.uplift_pct < 0 && r.units > 0}>{r.units === 0 ? '—' : `${r.uplift_pct > 0 ? '+' : ''}${pct(r.uplift_pct)}`}</p></div>
+		<div><p class="label">Uplift vs Prior 4 Wks<Info term="uplift" /></p><p class="k" class:up={r.uplift_pct > 0} class:down={r.uplift_pct < 0 && r.units > 0}>{r.units === 0 ? '—' : `${r.uplift_pct > 0 ? '+' : ''}${pct(r.uplift_pct)}`}</p></div>
 	</div>
 	{#if r.units === 0}<p class="notice">No sale orders yet — uplift compares against the prior 4 weeks once orders come in.</p>{/if}
 	<section class="a-card" style="margin-top:20px">

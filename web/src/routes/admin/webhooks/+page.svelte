@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm, qs } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
 	import { dt } from '$lib/admin/fmt';
@@ -31,7 +32,7 @@
 </script>
 
 <div class="a-page wide">
-	<header class="a-head"><div><p class="label">System · {total} events</p><h1>Webhooks</h1></div></header>
+	<header class="a-head"><div><p class="label">System · {total} events</p><h1>Webhooks<Info term="webhook" /></h1></div></header>
 	<div class="a-filters">
 		<label class="field"><span>Provider</span><select bind:value={provider}><option value="">All</option><option value="stripe">Stripe</option><option value="ses">SES</option></select></label>
 		<label class="field"><span>Type</span><input bind:value={type} placeholder="e.g. charge" /></label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
 	import { qs } from '$lib/admin/api';
@@ -24,7 +25,7 @@
 		<div><p class="label">Marketing</p><h1>Discount Codes</h1></div>
 		<div class="actions"><a class="btn a-btn" href="/admin/discounts/new">New Code</a></div>
 	</header>
-	<p class="notice">One code per order. Welcome, affiliate and admin codes can’t be combined, and commercial operator accounts can’t use codes.</p>
+	<p class="notice">One code per order<Info term="one_code" />. Welcome, affiliate and admin codes can’t be combined, and commercial operator accounts can’t use codes.</p>
 	<div class="a-filters" style="margin-top:16px">
 		<label class="field">
 			<span>Source</span>

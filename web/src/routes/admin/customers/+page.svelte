@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
+	import { SEGMENT_TERM } from '$lib/admin/glossary';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
 	import { qs } from '$lib/admin/api';
@@ -27,15 +29,6 @@
 			})
 			.catch((e) => (err = e.message));
 	});
-	const HINT: Record<string, string> = {
-		Champions: 'Bought recently, often, spend most',
-		Loyal: 'Buy regularly',
-		Potential: 'Recent, could become loyal',
-		New: 'First order recently',
-		'At Risk': 'Used to buy often, slipping',
-		"Can't Lose": 'Big spenders gone quiet',
-		Lost: 'Long gone'
-	};
 </script>
 
 <div class="a-page wide">
@@ -47,20 +40,20 @@
 	<div class="chips">
 		<button class:on={!segment} onclick={() => ((segment = ''), (pg = 1))}>All</button>
 		{#each segments as s (s.segment)}
-			<button class:on={segment === s.segment} title={HINT[s.segment]} onclick={() => ((segment = s.segment), (pg = 1))}>{s.segment}<span class="n">{num(s.count)}</span></button>
+			<span class="chip"><button class:on={segment === s.segment} onclick={() => ((segment = s.segment), (pg = 1))}>{s.segment}<span class="n">{num(s.count)}</span></button>{#if SEGMENT_TERM[s.segment]}<Info term={SEGMENT_TERM[s.segment]} />{/if}</span>
 		{/each}
 	</div>
 	<div class="a-filters">
 		<label class="field"><span>Search</span><input bind:value={q} placeholder="Email or name" /></label>
 		<label class="field">
-			<span>First Channel</span>
+			<span>First Channel<Info term="first_touch" /></span>
 			<select bind:value={channel}><option value="">All</option>{#each ['Instagram', 'Organic Search', 'TikTok', 'AI Assistant', 'Agentic', 'Affiliate', 'Newsletter', 'Direct'] as c (c)}<option>{c}</option>{/each}</select>
 		</label>
 		<label class="field"><span>Newsletter</span><select bind:value={nl}><option value="">Any</option><option value="true">Subscribed</option><option value="false">Not Subscribed</option></select></label>
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	<table class="a-table">
-		<thead><tr><th>Customer</th><th>Segment</th><th class="r">Orders</th><th class="r">LTV</th><th>Last Order</th><th>First Channel</th><th>Newsletter</th></tr></thead>
+		<thead><tr><th>Customer</th><th>Segment<Info term="rfm" /></th><th class="r">Orders</th><th class="r">LTV<Info term="customer_ltv" /></th><th>Last Order</th><th>First Channel<Info term="first_touch" /></th><th>Newsletter</th></tr></thead>
 		<tbody>
 			{#each rows as c (c.id)}
 				<tr class="click" onclick={() => goto(`/admin/customers/${c.id}`)}>
@@ -85,6 +78,10 @@
 </div>
 
 <style>
+	.chip {
+		display: inline-flex;
+		align-items: center;
+	}
 	.wide {
 		max-width: 1440px;
 	}

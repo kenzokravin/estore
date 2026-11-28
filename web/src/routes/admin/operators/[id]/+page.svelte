@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { adm } from '$lib/admin/api';
@@ -78,7 +79,7 @@
 		<div class="a-grid">
 			<div class="a-stack">
 				<section class="a-card">
-					<h2>Contract Prices (AUD inc GST)</h2>
+					<h2>Contract Prices (AUD inc GST)<Info term="contract_price" /></h2>
 					<p class="hint">Blank = org-wide % discount applies. Operators always pay the lowest of contract price, % discount, or a live sale.</p>
 					<table class="a-table">
 						<thead><tr><th>Variant</th><th class="r">Base</th><th class="r">Contract</th><th class="r">Effective</th></tr></thead>
@@ -117,10 +118,10 @@
 			<div class="a-stack">
 				<section class="a-card">
 					<h2>Terms</h2>
-					<label class="field"><span>Payment Terms</span><select bind:value={o.terms}><option value="card">Card Only</option><option value="net14">Net 14 (Invoice)</option><option value="net30">Net 30 (Invoice)</option></select></label>
+					<label class="field"><span>Payment Terms<Info term="net_terms" /></span><select bind:value={o.terms}><option value="card">Card Only</option><option value="net14">Net 14 (Invoice)</option><option value="net30">Net 30 (Invoice)</option></select></label>
 					<div class="a-row">
-						<label class="field"><span>Org-Wide Discount %</span><input type="number" min="0" max="60" bind:value={o.discount_pct} /></label>
-						<label class="field"><span>Min Order (Units)</span><input type="number" min="0" bind:value={o.moq} /></label>
+						<label class="field"><span>Org-Wide Discount %<Info term="org_discount" /></span><input type="number" min="0" max="60" bind:value={o.discount_pct} /></label>
+						<label class="field"><span>Min Order (Units)<Info term="moq" /></span><input type="number" min="0" bind:value={o.moq} /></label>
 					</div>
 				</section>
 				<section class="a-card">

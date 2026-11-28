@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
@@ -45,7 +46,7 @@
 	{:else if tab === 'suppliers'}<Suppliers demo={data.demo} writable={poWritable} />
 	{:else if tab === 'po'}
 		<table class="a-table">
-			<thead><tr><th>PO</th><th>Supplier</th><th>Status</th><th>Ordered</th><th>Expected</th><th class="r">Total</th></tr></thead>
+			<thead><tr><th>PO<Info term="po" /></th><th>Supplier</th><th>Status</th><th>Ordered</th><th>Expected</th><th class="r">Total</th></tr></thead>
 			<tbody>
 				{#each pos as p (p.id)}
 					<tr class="click" onclick={() => goto(`/admin/inventory/po/${p.id}`)}>

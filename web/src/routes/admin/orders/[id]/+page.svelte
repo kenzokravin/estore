@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { adm } from '$lib/admin/api';
@@ -130,7 +131,7 @@
 		<div><p class="label"><a href="/admin/orders">Orders</a> / #{o?.number ?? id}</p><h1>Order #{o?.number ?? id}</h1></div>
 		{#if o}
 			<div class="actions">
-				{#if o.radar_risk_level}<span class="risk {o.radar_risk_level}" title="Stripe Radar score {o.radar_risk_score ?? '—'}">Radar: {o.radar_risk_level}{o.radar_risk_score != null ? ` · ${o.radar_risk_score}` : ''}</span>{/if}
+				{#if o.radar_risk_level}<span class="risk {o.radar_risk_level}" title="Stripe Radar score {o.radar_risk_score ?? '—'}">Radar: {o.radar_risk_level}{o.radar_risk_score != null ? ` · ${o.radar_risk_score}` : ''}</span><Info term="radar" />{/if}
 				<span class="pill {o.status}">{o.status}</span>
 				{#if (data.me?.role === 'owner' || data.me?.role === 'fulfilment') && o.status !== 'refunded' && (o.refundable?.amount ?? 1) > 0 && ['paid', 'shipped', 'delivered', 'partially_refunded'].includes(o.status)}<button class="btn ghost a-btn" onclick={openRefund} aria-expanded={refunding}>Refund</button>{/if}
 			</div>
@@ -166,7 +167,7 @@
 							<label class="field grow"><span>Reason</span><input bind:value={rfReason} maxlength="1000" placeholder="e.g. Damaged in transit" /></label>
 						</div>
 						<table class="a-table">
-							<thead><tr><th>Item</th><th class="r">Sold</th><th class="r">Already Restocked</th><th class="r">Restock Now</th></tr></thead>
+							<thead><tr><th>Item</th><th class="r">Sold</th><th class="r">Already Restocked</th><th class="r">Restock Now<Info term="restock" /></th></tr></thead>
 							<tbody>
 								{#each o.items as it (it.id)}
 									<tr>
@@ -196,7 +197,7 @@
 						<div class="a-row">
 							<label class="field"><span>Carrier</span><select bind:value={carrier}><option>Australia Post</option><option>StarTrack</option><option>Other</option></select></label>
 							<label class="field"><span>Tracking Number</span><input required bind:value={tracking} class="mono" /></label>
-							<label class="field"><span>Actual Postage (AUD, optional)</span><input inputmode="decimal" bind:value={shipCost} class="mono" placeholder="e.g. 11.40" /></label>
+							<label class="field"><span>Actual Postage (AUD, optional)<Info term="shipping_cost" /></span><input inputmode="decimal" bind:value={shipCost} class="mono" placeholder="e.g. 11.40" /></label>
 						</div>
 						<div><button class="btn">Mark Shipped & Email Customer</button></div>
 					</form>
@@ -209,7 +210,7 @@
 					<h2>Customer</h2>
 					<p>{o.email}</p>
 					<p class="label">Placed {new Date(o.placed_at).toLocaleString('en-AU')}</p>
-					<p class="label">Channel: {o.channel}</p>
+					<p class="label">Channel<Info term="channel" />: {o.channel}</p>
 				</section>
 				{#if o.shipping_address}
 					<section class="a-card">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
 	import { aud, date, dt, num } from '../fmt';
@@ -45,11 +46,11 @@
 	<div class="kpis">
 		<div><p class="label">Orders</p><p class="k">{num(r.summary.orders)}</p></div>
 		<div><p class="label">Stripe Charges</p><p class="k">{num(r.summary.charges)}</p></div>
-		<div><p class="label">Matched</p><p class="k">{num(r.summary.matched)}</p></div>
+		<div><p class="label">Matched<Info term="reconciliation" /></p><p class="k">{num(r.summary.matched)}</p></div>
 		<div><p class="label">Issues</p><p class="k" class:down={r.issues.length > 0}>{r.issues.length}</p><p class="d">{r.summary.missing_order} no order · {r.summary.missing_charge} no charge · {r.summary.amount_mismatch} mismatch · {r.summary.refunds_unlinked} refund</p></div>
 	</div>
 	<section class="a-card">
-		<h2>Orders ⇄ Charges</h2>
+		<h2>Orders ⇄ Charges<Info term="reconciliation" /></h2>
 		<table class="a-table">
 			<thead><tr><th>Issue</th><th>Order</th><th>Charge</th><th class="r">Order Amt</th><th class="r">Charge Amt</th><th>When</th></tr></thead>
 			<tbody>
@@ -69,7 +70,7 @@
 		</table>
 	</section>
 	<section class="a-card" style="margin-top:20px">
-		<h2>Payouts</h2>
+		<h2>Payouts<Info term="payout" /></h2>
 		<table class="a-table">
 			<thead><tr><th>Payout</th><th>Arrival</th><th>Status</th><th class="r">Txns</th><th class="r">Amount</th><th></th></tr></thead>
 			<tbody>
@@ -82,7 +83,7 @@
 							<td colspan="6" class="drill">
 								{#if payout}
 									<table class="a-table">
-										<thead><tr><th>Txn</th><th>Type</th><th>Order</th><th class="r">Gross</th><th class="r">Fee</th><th class="r">Net</th></tr></thead>
+										<thead><tr><th>Txn<Info term="balance_txn" /></th><th>Type</th><th>Order</th><th class="r">Gross</th><th class="r">Fee</th><th class="r">Net</th></tr></thead>
 										<tbody>
 											{#each payout.txns as t (t.id)}
 												<tr><td class="mono">{t.id}</td><td>{t.type}</td><td class="mono">{t.order_number ? `#${t.order_number}` : '—'}</td><td class="r mono">{aud(t.amount_aud)}</td><td class="r mono">{aud(t.fee_aud)}</td><td class="r mono">{aud(t.net_aud)}</td></tr>

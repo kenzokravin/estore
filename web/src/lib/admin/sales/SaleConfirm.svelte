@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import Star from '$lib/components/Star.svelte';
 	import { aud, dt, sydZone } from '../fmt';
 	import { describe, type LossCheck, type LossRow, type Sale } from './types';
@@ -33,10 +34,10 @@
 	<div class="kpis">
 		<div><p class="label">Products</p><p class="k">{products}</p></div>
 		<div><p class="label">Variants Affected</p><p class="k">{included.length}</p><p class="d">{sale.exclude_variant_ids.length} excluded</p></div>
-		<div class:bad={loss.length > 0}><p class="label">Loss Items</p><p class="k">{loss.length}</p></div>
-		<div class:warn={thin.length > 0}><p class="label">Thin Margin</p><p class="k">{thin.length}</p></div>
-		<div><p class="label">Est. Margin Impact</p><p class="k" class:down={impact < 0}>{aud(impact)}</p><p class="d">{aud(check.summary.est_margin_before_aud)} → {aud(check.summary.est_margin_after_aud)}</p></div>
-		<div><p class="label">Discount Codes</p><p class="k">{sale.block_codes ? 'Blocked' : 'Allowed'}</p><p class="d">{sale.block_codes ? 'No codes during sale' : `Worst case: ${check.summary.worst_case_code ?? '—'}`}</p></div>
+		<div class:bad={loss.length > 0}><p class="label">Loss Items<Info term="loss_flag" /></p><p class="k">{loss.length}</p></div>
+		<div class:warn={thin.length > 0}><p class="label">Thin Margin<Info term="thin_flag" /></p><p class="k">{thin.length}</p></div>
+		<div><p class="label">Est. Margin Impact<Info term="margin_impact" /></p><p class="k" class:down={impact < 0}>{aud(impact)}</p><p class="d">{aud(check.summary.est_margin_before_aud)} → {aud(check.summary.est_margin_after_aud)}</p></div>
+		<div><p class="label">Discount Codes<Info term="block_codes" /></p><p class="k">{sale.block_codes ? 'Blocked' : 'Allowed'}</p><p class="d">{sale.block_codes ? 'No codes during sale' : `Worst case: ${check.summary.worst_case_code ?? '—'}`}</p></div>
 	</div>
 
 	<div class="grid">
@@ -64,7 +65,7 @@
 		<div class="a-card">
 			<h2>Flagged Variants ({flagged.length})</h2>
 			<table class="a-table">
-				<thead><tr><th>Variant</th><th class="r">Sale Price</th><th class="r">Landed</th><th class="r">Margin</th><th>Flag</th></tr></thead>
+				<thead><tr><th>Variant</th><th class="r">Sale Price</th><th class="r">Landed<Info term="landed_cost" /></th><th class="r">Margin</th><th>Flag</th></tr></thead>
 				<tbody>
 					{#each flagged as r (r.variant_id)}
 						<tr class={r.flag}>

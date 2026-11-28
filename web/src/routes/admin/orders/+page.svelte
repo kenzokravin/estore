@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
 	import { qs } from '$lib/admin/api';
@@ -36,7 +37,7 @@
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	<table class="a-table">
-		<thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Channel</th><th>Status</th><th>Risk</th><th class="r">Total</th></tr></thead>
+		<thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Channel<Info term="channel" /></th><th>Status</th><th>Risk<Info term="radar" /></th><th class="r">Total</th></tr></thead>
 		<tbody>
 			{#each rows as r (r.id)}
 				<tr class="click" onclick={() => goto(`/admin/orders/${r.id}`)}>

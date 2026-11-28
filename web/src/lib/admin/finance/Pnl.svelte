@@ -1,9 +1,11 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
 	import { aud, delta, pct } from '../fmt';
 	import Columns from '../Columns.svelte';
 	import Bars from '../Bars.svelte';
+	import type { Term } from '../glossary';
 
 	let { demo, from, to }: { demo: boolean; from: string; to: string } = $props();
 
@@ -38,18 +40,18 @@
 			.catch((e) => (err = e.message));
 	});
 
-	type Line = { label: string; key: keyof P | null; sign: 1 | -1; kind: 'line' | 'sub' | 'total'; cat?: string };
+	type Line = { label: string; key: keyof P | null; sign: 1 | -1; kind: 'line' | 'sub' | 'total'; cat?: string; term?: Term };
 	const LINES: Line[] = [
-		{ label: 'Revenue (ex GST)', key: 'revenue_ex_gst_aud', sign: 1, kind: 'line' },
+		{ label: 'Revenue (ex GST)', key: 'revenue_ex_gst_aud', sign: 1, kind: 'line', term: 'revenue_ex_gst' },
 		{ label: 'Refunds', key: 'refunds_aud', sign: -1, kind: 'line' },
 		{ label: 'Discounts', key: 'discounts_aud', sign: -1, kind: 'line' },
-		{ label: 'Net Revenue', key: 'net_revenue_aud', sign: 1, kind: 'sub' },
-		{ label: 'Cost of Goods Sold', key: 'cogs_aud', sign: -1, kind: 'line' },
-		{ label: 'Gross Profit', key: 'gross_profit_aud', sign: 1, kind: 'sub' },
-		{ label: 'Stripe Fees', key: 'stripe_fees_aud', sign: -1, kind: 'line' },
-		{ label: 'Shipping Cost', key: 'shipping_cost_aud', sign: -1, kind: 'line' },
-		{ label: 'Affiliate Commission', key: 'commission_aud', sign: -1, kind: 'line' },
-		{ label: 'Contribution Margin', key: 'contribution_aud', sign: 1, kind: 'sub' }
+		{ label: 'Net Revenue', key: 'net_revenue_aud', sign: 1, kind: 'sub', term: 'net_revenue' },
+		{ label: 'Cost of Goods Sold', key: 'cogs_aud', sign: -1, kind: 'line', term: 'cogs' },
+		{ label: 'Gross Profit', key: 'gross_profit_aud', sign: 1, kind: 'sub', term: 'gross_profit' },
+		{ label: 'Stripe Fees', key: 'stripe_fees_aud', sign: -1, kind: 'line', term: 'stripe_fees' },
+		{ label: 'Shipping Cost', key: 'shipping_cost_aud', sign: -1, kind: 'line', term: 'shipping_cost' },
+		{ label: 'Affiliate Commission', key: 'commission_aud', sign: -1, kind: 'line', term: 'commission' },
+		{ label: 'Contribution Margin', key: 'contribution_aud', sign: 1, kind: 'sub', term: 'contribution' }
 	];
 	const v = (p: P, l: Line) => (l.key ? (p[l.key] as number) : (p.expenses.find((e) => e.category === l.cat)?.amount_aud ?? 0));
 	const lines = $derived<Line[]>(
@@ -58,7 +60,7 @@
 					...LINES,
 					...r.current.expenses.map((e) => ({ label: e.category, key: null, sign: -1 as const, kind: 'line' as const, cat: e.category })),
 					{ label: 'Total Expenses', key: 'expenses_total_aud', sign: -1, kind: 'sub' },
-					{ label: 'Net Profit', key: 'net_profit_aud', sign: 1, kind: 'total' }
+					{ label: 'Net Profit', key: 'net_profit_aud', sign: 1, kind: 'total', term: 'net_profit' }
 				]
 			: []
 	);
@@ -76,10 +78,10 @@
 	{@const c = r.current}
 	{@const p = r.previous}
 	<div class="kpis">
-		<div><p class="label">Net Revenue</p><p class="k">{aud(c.net_revenue_aud)}</p><p class="d">{d(c.net_revenue_aud, p.net_revenue_aud, 1).t} vs prior</p></div>
-		<div><p class="label">Gross Profit</p><p class="k">{aud(c.gross_profit_aud)}</p><p class="d">{pct(margin(c.gross_profit_aud))} margin</p></div>
-		<div><p class="label">Contribution</p><p class="k">{aud(c.contribution_aud)}</p><p class="d">{pct(margin(c.contribution_aud))} margin</p></div>
-		<div><p class="label">Net Profit</p><p class="k" class:down={c.net_profit_aud < 0}>{aud(c.net_profit_aud)}</p><p class="d">{pct(margin(c.net_profit_aud))} margin · {d(c.net_profit_aud, p.net_profit_aud, 1).t}</p></div>
+		<div><p class="label">Net Revenue<Info term="net_revenue" /></p><p class="k">{aud(c.net_revenue_aud)}</p><p class="d">{d(c.net_revenue_aud, p.net_revenue_aud, 1).t} vs prior</p></div>
+		<div><p class="label">Gross Profit<Info term="gross_profit" /></p><p class="k">{aud(c.gross_profit_aud)}</p><p class="d">{pct(margin(c.gross_profit_aud))} margin</p></div>
+		<div><p class="label">Contribution<Info term="contribution" /></p><p class="k">{aud(c.contribution_aud)}</p><p class="d">{pct(margin(c.contribution_aud))} margin</p></div>
+		<div><p class="label">Net Profit<Info term="net_profit" /></p><p class="k" class:down={c.net_profit_aud < 0}>{aud(c.net_profit_aud)}</p><p class="d">{pct(margin(c.net_profit_aud))} margin · {d(c.net_profit_aud, p.net_profit_aud, 1).t}</p></div>
 	</div>
 
 	<div class="two">
@@ -95,7 +97,7 @@
 						{@const prev = v(p, l)}
 						{@const ch = d(cur, prev, l.sign)}
 						<tr class={l.kind}>
-							<td class:ind={l.kind === 'line'}>{l.label}</td>
+							<td class:ind={l.kind === 'line'}>{l.label}{#if l.term}<Info term={l.term} />{/if}</td>
 							<td class="r mono">{l.sign < 0 && l.kind === 'line' ? aud(-cur) : aud(cur)}</td>
 							<td class="r mono">{pct(margin(cur))}</td>
 							<td class="r mono g">{l.sign < 0 && l.kind === 'line' ? aud(-prev) : aud(prev)}</td>

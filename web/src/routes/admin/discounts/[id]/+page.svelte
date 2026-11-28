@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -144,7 +145,7 @@
 						</label>
 					</div>
 					<label class="check"><input type="checkbox" bind:checked={d.first_order_only} /> First order only</label>
-					<label class="check"><input type="checkbox" bind:checked={d.exclude_sale} /> Exclude sale items</label>
+					<label class="check"><input type="checkbox" bind:checked={d.exclude_sale} /> Exclude sale items<Info term="exclude_sale" /></label>
 				</section>
 
 				<section class="a-card">
@@ -172,7 +173,7 @@
 			</div>
 			<div class="a-stack">
 				<section class="a-card">
-					<h2>Rules</h2>
+					<h2>Rules<Info term="one_code" /></h2>
 					<ul class="rules">
 						<li>One code per order — this code can’t combine with any other.</li>
 						<li>Commercial operator accounts can’t use codes.</li>

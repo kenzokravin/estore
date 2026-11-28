@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -172,7 +173,7 @@
 						<table class="a-table">
 							<thead>
 								<tr>
-									<th>Variant</th><th class="r">Ordered</th><th class="r">Received</th><th class="r">Unit ({po.currency})</th><th class="r">Line</th><th class="r">Landed / Unit (AUD)</th>
+									<th>Variant</th><th class="r">Ordered</th><th class="r">Received</th><th class="r">Unit ({po.currency})</th><th class="r">Line</th><th class="r">Landed / Unit (AUD)<Info term="landed_cost" /></th>
 									{#if receivable}<th class="r">Receive Now</th>{/if}
 									{#if editable}<th></th>{/if}
 								</tr>
@@ -200,7 +201,7 @@
 					</div>
 					{#if receivable}
 						<div class="row"><button class="btn ghost a-btn" onclick={fillRemaining}>Fill All Outstanding</button><button class="btn a-btn" onclick={receive}>Receive Stock</button></div>
-						<p class="hint">Partial receipts are fine. Each receipt adds stock movements and recomputes weighted-average landed cost.</p>
+						<p class="hint">Partial receipts are fine. Each receipt adds stock movements and recomputes weighted-average landed cost.<Info term="weighted_avg_cost" /></p>
 					{/if}
 				</section>
 			</div>
@@ -220,10 +221,10 @@
 					<h2>Costs & FX</h2>
 					<div class="a-row">
 						<label class="field"><span>Currency</span><input value={po.currency} disabled /></label>
-						<label class="field"><span>FX → AUD</span><input type="number" step="0.0001" min="0" bind:value={po.fx_to_aud} disabled={!editable && po.status !== 'ordered'} /></label>
+						<label class="field"><span>FX → AUD<Info term="fx_rate" /></span><input type="number" step="0.0001" min="0" bind:value={po.fx_to_aud} disabled={!editable && po.status !== 'ordered'} /></label>
 					</div>
 					<div class="a-row">
-						<label class="field"><span>Freight</span><input inputmode="decimal" value={maj(po.freight, po.currency)} disabled={!editable} onchange={(e) => (po!.freight = min(e.currentTarget.value, po!.currency))} /></label>
+						<label class="field"><span>Freight<Info term="freight_allocation" /></span><input inputmode="decimal" value={maj(po.freight, po.currency)} disabled={!editable} onchange={(e) => (po!.freight = min(e.currentTarget.value, po!.currency))} /></label>
 						<label class="field"><span>Duty</span><input inputmode="decimal" value={maj(po.duty, po.currency)} disabled={!editable} onchange={(e) => (po!.duty = min(e.currentTarget.value, po!.currency))} /></label>
 						<label class="field"><span>Other</span><input inputmode="decimal" value={maj(po.other_costs, po.currency)} disabled={!editable} onchange={(e) => (po!.other_costs = min(e.currentTarget.value, po!.currency))} /></label>
 					</div>

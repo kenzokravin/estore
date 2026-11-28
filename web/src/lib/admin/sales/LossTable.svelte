@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { aud, pct } from '../fmt';
 	import type { LossRow } from './types';
 
@@ -34,7 +35,7 @@
 		<thead>
 			<tr>
 				{#if !readonly}<th><span class="visually-hidden">Include</span></th>{/if}
-				<th>Variant</th><th>SKU</th><th class="r">Price</th><th class="r">Sale Price</th><th class="r">Landed Cost</th><th class="r">Est Fee</th><th class="r">Est Ship</th><th class="r">Margin</th><th class="r">Margin %</th><th class="r">Worst Case*</th><th>Flag</th>
+				<th>Variant</th><th>SKU</th><th class="r">Price</th><th class="r">Sale Price</th><th class="r">Landed Cost<Info term="landed_cost" /></th><th class="r">Est Fee<Info term="stripe_fee_est" /></th><th class="r">Est Ship<Info term="est_shipping" /></th><th class="r">Margin<Info term="loss_check" /></th><th class="r">Margin %</th><th class="r">Worst Case*<Info term="worst_case" /></th><th>Flag</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -62,7 +63,7 @@
 		</tbody>
 	</table>
 </div>
-<p class="fn">Margin = sale price ex-GST − landed cost − est. Stripe fee − est. shipping. LOSS &lt; $0, THIN &lt; target margin. *Worst case also applies the largest code that could still be used.</p>
+<p class="fn">Margin = sale price ex-GST − landed cost − est. Stripe fee − est. shipping. LOSS<Info term="loss_flag" /> &lt; $0, THIN<Info term="thin_flag" /> &lt; target margin<Info term="target_margin" />. *Worst case also applies the largest code that could still be used.</p>
 
 <style>
 	.tools {

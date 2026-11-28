@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm, qs, upload } from '../api';
 	import { load } from '../mock';
 	import { aud, cents, dollars } from '../fmt';
@@ -92,15 +93,15 @@
 		<label class="field"><span>Description</span><input required bind:value={edit.description} /></label>
 		<div class="a-row">
 			<label class="field"><span>Amount Inc GST (AUD)</span><input inputmode="decimal" required value={dollars(edit.amount_aud)} onchange={(e) => ((edit!.amount_aud = cents(e.currentTarget.value) ?? 0), autoGst())} /></label>
-			<label class="field"><span>GST (AUD)</span><input inputmode="decimal" value={dollars(edit.gst_aud)} onchange={(e) => (edit!.gst_aud = cents(e.currentTarget.value) ?? 0)} /></label>
+			<label class="field"><span>GST (AUD)<Info term="gst_amount" /></span><input inputmode="decimal" value={dollars(edit.gst_aud)} onchange={(e) => (edit!.gst_aud = cents(e.currentTarget.value) ?? 0)} /></label>
 			<label class="field">
-				<span>Channel (for CAC)</span>
+				<span>Channel (for CAC)<Info term="expense_channel" /></span>
 				<select value={edit.channel ?? ''} onchange={(e) => (edit!.channel = e.currentTarget.value || null)}><option value="">None</option>{#each CHANNELS as c (c)}<option>{c}</option>{/each}</select>
 			</label>
 		</div>
 		<div class="flags">
-			<label class="check"><input type="checkbox" bind:checked={edit.gst_claimable} onchange={autoGst} /> GST claimable (1B)</label>
-			<label class="check"><input type="checkbox" checked={edit.recurring === 'monthly'} onchange={(e) => (edit!.recurring = e.currentTarget.checked ? 'monthly' : null)} /> Repeats monthly</label>
+			<label class="check"><input type="checkbox" bind:checked={edit.gst_claimable} onchange={autoGst} /> GST claimable (1B)<Info term="gst_claimable" /></label>
+			<label class="check"><input type="checkbox" checked={edit.recurring === 'monthly'} onchange={(e) => (edit!.recurring = e.currentTarget.checked ? 'monthly' : null)} /> Repeats monthly<Info term="recurring" /></label>
 			<label class="btn ghost a-btn up"><input type="file" accept="image/*,application/pdf" hidden onchange={onReceipt} />{edit.receipt_url ? 'Replace Receipt' : 'Upload Receipt'}</label>
 			{#if edit.receipt_url}<a href={edit.receipt_url} target="_blank" rel="noopener" class="mono">receipt</a>{/if}
 		</div>
@@ -109,7 +110,7 @@
 {/if}
 
 <table class="a-table">
-	<thead><tr><th>Date</th><th>Supplier</th><th>Category</th><th>Description</th><th>Channel</th><th class="r">Amount</th><th class="r">GST</th><th></th></tr></thead>
+	<thead><tr><th>Date</th><th>Supplier</th><th>Category</th><th>Description</th><th>Channel<Info term="expense_channel" /></th><th class="r">Amount</th><th class="r">GST<Info term="gst_claimable" /></th><th></th></tr></thead>
 	<tbody>
 		{#each items as x (x.id)}
 			<tr>

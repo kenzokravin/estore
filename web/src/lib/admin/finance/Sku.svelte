@@ -1,7 +1,9 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
 	import { aud, num, pct } from '../fmt';
+	import type { Term } from '../glossary';
 
 	let { demo, from, to }: { demo: boolean; from: string; to: string } = $props();
 
@@ -44,16 +46,16 @@
 			dir = -1;
 		}
 	}
-	const cols: [keyof Row, string][] = [
+	const cols: [keyof Row, string, Term?][] = [
 		['units', 'Units'],
-		['net_revenue_aud', 'Net Revenue'],
-		['cogs_aud', 'COGS'],
-		['fees_aud', 'Fees'],
+		['net_revenue_aud', 'Net Revenue', 'net_revenue'],
+		['cogs_aud', 'COGS', 'cogs'],
+		['fees_aud', 'Fees', 'stripe_fees'],
 		['discounts_aud', 'Discounts'],
-		['gross_margin_aud', 'Gross Margin'],
-		['gross_margin_pct', 'GM %'],
-		['contribution_aud', 'Contribution'],
-		['contribution_pct', 'CM %']
+		['gross_margin_aud', 'Gross Margin', 'gross_profit'],
+		['gross_margin_pct', 'GM %', 'gross_margin'],
+		['contribution_aud', 'Contribution', 'contribution'],
+		['contribution_pct', 'CM %', 'contribution']
 	];
 </script>
 
@@ -62,9 +64,9 @@
 	<table class="a-table">
 		<thead>
 			<tr>
-				<th>SKU</th>
-				{#each cols as [k, l] (k)}
-					<th class="r" aria-sort={sort === k ? (dir === 1 ? 'ascending' : 'descending') : 'none'}><button class="sort" onclick={() => by(k)}>{l}{sort === k ? (dir === 1 ? ' ↑' : ' ↓') : ''}</button></th>
+				<th>SKU<Info term="sku" /></th>
+				{#each cols as [k, l, t] (k)}
+					<th class="r" aria-sort={sort === k ? (dir === 1 ? 'ascending' : 'descending') : 'none'}><button class="sort" onclick={() => by(k)}>{l}{sort === k ? (dir === 1 ? ' ↑' : ' ↓') : ''}</button>{#if t}<Info term={t} />{/if}</th>
 				{/each}
 			</tr>
 		</thead>

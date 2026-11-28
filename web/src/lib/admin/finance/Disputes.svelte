@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { aud, dt } from '../fmt';
 
@@ -21,7 +22,7 @@
 	<p class="notice err" role="alert">{urgent.length} dispute{urgent.length === 1 ? '' : 's'} need evidence within 3 days. Respond in the Stripe dashboard.</p>
 {/if}
 <table class="a-table" style="margin-top:12px">
-	<thead><tr><th>Dispute</th><th>Order</th><th>Reason</th><th>Status</th><th>Evidence Due</th><th class="r">Amount</th></tr></thead>
+	<thead><tr><th>Dispute<Info term="dispute" /></th><th>Order</th><th>Reason</th><th>Status</th><th>Evidence Due<Info term="evidence_due" /></th><th class="r">Amount</th></tr></thead>
 	<tbody>
 		{#each items as d (d.id)}
 			{@const left = daysLeft(d.evidence_due_by)}

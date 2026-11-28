@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm, qs } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
 	import { aud, num, date } from '$lib/admin/fmt';
@@ -110,7 +111,7 @@
 			<button class="btn a-btn" onclick={markPaid}>Mark {period} Paid</button>
 		</div>
 	</header>
-	<p class="notice">Commission is held 30 days (return window), then becomes payable. Payable now: <strong class="mono">{aud(payableTotal)}</strong>. Refunds reverse commission automatically.</p>
+	<p class="notice">Commission is held 30 days (return window)<Info term="commission_hold" />, then becomes payable. Payable now: <strong class="mono">{aud(payableTotal)}</strong>. Refunds reverse commission automatically.</p>
 	<div class="chips" style="margin-top:16px">
 		{#each [['', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']] as [v, l] (v)}<button class:on={tab === 'list' && status === v} onclick={() => ((tab = 'list'), (status = v))}>{l}</button>{/each}
 		<button class:on={tab === 'flags'} onclick={() => (tab = 'flags')}>Flags{flags?.length ? ` · ${flags.length}` : ''}</button>
@@ -118,10 +119,10 @@
 	{#if err}<p class="notice err">{err}</p>{/if}
 	{#if msg}<p class="notice ok">{msg}</p>{/if}
 	{#if tab === 'flags'}
-		<p class="hint">Fraud signals (SECURITY S3): refund rate over 30% on 5+ orders, referred orders from the affiliate's own network (/24) or own email domain (webmail ignored), and blocked self-referrals. Review before paying out.</p>
+		<p class="hint">Fraud signals<Info term="affiliate_flags" /> (SECURITY S3): refund rate over 30% on 5+ orders, referred orders from the affiliate's own network (/24) or own email domain (webmail ignored), and blocked self-referrals. Review before paying out.</p>
 		<div class="scroll">
 			<table class="a-table">
-				<thead><tr><th>Affiliate</th><th>Code</th><th>Status</th><th>Signals</th><th class="r">Orders</th><th class="r">Refunded</th><th class="r">Refund Rate</th><th class="r">Same Network</th><th class="r">Same Domain</th><th class="r">Self-Referrals Blocked</th></tr></thead>
+				<thead><tr><th>Affiliate</th><th>Code</th><th>Status</th><th>Signals<Info term="affiliate_flags" /></th><th class="r">Orders</th><th class="r">Refunded</th><th class="r">Refund Rate</th><th class="r">Same Network<Info term="same_network" /></th><th class="r">Same Domain</th><th class="r">Self-Referrals Blocked<Info term="self_referral" /></th></tr></thead>
 				<tbody>
 					{#if flags === null}
 						<tr><td colspan="10" class="label">Loading…</td></tr>
@@ -149,7 +150,7 @@
 	{:else}
 	<div class="scroll">
 		<table class="a-table">
-			<thead><tr><th>Affiliate</th><th>Code</th><th>Status</th><th class="r">Buyer %</th><th class="r">Commission %</th><th class="r">Clicks</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Pending</th><th class="r">Payable</th><th class="r">Paid</th><th></th></tr></thead>
+			<thead><tr><th>Affiliate</th><th>Code</th><th>Status</th><th class="r">Buyer %<Info term="buyer_discount" /></th><th class="r">Commission %<Info term="commission" /></th><th class="r">Clicks</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Pending<Info term="commission_hold" /></th><th class="r">Payable</th><th class="r">Paid</th><th></th></tr></thead>
 			<tbody>
 				{#each rows as a (a.id)}
 					<tr>

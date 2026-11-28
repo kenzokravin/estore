@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
 
@@ -52,7 +53,7 @@
 			<h2>{editing.id ? 'Edit' : 'New'} Collection</h2>
 			<div class="a-row">
 				<label class="field"><span>Title</span><input required bind:value={editing.title} /></label>
-				<label class="field"><span>Slug</span><input bind:value={editing.slug} placeholder="auto" /></label>
+				<label class="field"><span>Slug<Info term="slug" /></span><input bind:value={editing.slug} placeholder="auto" /></label>
 			</div>
 			<label class="field"><span>Description</span><textarea bind:value={editing.description} style="min-height:80px"></textarea></label>
 			<div class="actions"><button class="btn a-btn">Save</button><button type="button" class="btn ghost a-btn" onclick={() => (editing = null)}>Cancel</button></div>

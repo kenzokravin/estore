@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { qs } from '../api';
 	import { load } from '../mock';
 	import { aud, date, num } from '../fmt';
@@ -22,11 +23,11 @@
 </div>
 {#if err}<p class="notice err">{err}</p>{/if}
 <div class="kpis">
-	<div><p class="label">Dead Variants</p><p class="k">{items.length}</p></div>
-	<div><p class="label">Cash Tied Up</p><p class="k down">{aud(totalCash)}</p><p class="d">stock × average landed cost</p></div>
+	<div><p class="label">Dead Variants<Info term="dead_stock" /></p><p class="k">{items.length}</p></div>
+	<div><p class="label">Cash Tied Up<Info term="cash_tied" /></p><p class="k down">{aud(totalCash)}</p><p class="d">stock × average landed cost</p></div>
 </div>
 <table class="a-table">
-	<thead><tr><th>Variant</th><th>SKU</th><th class="r">Stock</th><th>Last Sale</th><th class="r">Avg Cost</th><th class="r">Cash Tied</th></tr></thead>
+	<thead><tr><th>Variant</th><th>SKU</th><th class="r">Stock</th><th>Last Sale</th><th class="r">Avg Cost<Info term="weighted_avg_cost" /></th><th class="r">Cash Tied<Info term="cash_tied" /></th></tr></thead>
 	<tbody>
 		{#each items as d (d.variant_id)}
 			<tr><td>{d.product_title} — {d.variant_label}</td><td class="mono">{d.sku}</td><td class="r mono">{num(d.stock)}</td><td class="mono">{d.last_sale_at ? date(d.last_sale_at) : 'Never'}</td><td class="r mono">{aud(d.avg_cost_aud)}</td><td class="r mono">{aud(d.cash_tied_aud)}</td></tr>

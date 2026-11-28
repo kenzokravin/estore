@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
 
@@ -67,42 +68,42 @@
 					</div>
 					<div class="a-row">
 						<label class="field"><span>Free Over</span><input inputmode="decimal" value={dollars(s.shipping.free_threshold_aud)} onchange={(e) => (s!.shipping.free_threshold_aud = cents(e.currentTarget.value))} /></label>
-						<label class="field"><span>Operator Rate</span><input inputmode="decimal" value={dollars(s.shipping.operator_aud)} onchange={(e) => (s!.shipping.operator_aud = cents(e.currentTarget.value))} /></label>
+						<label class="field"><span>Operator Rate<Info term="operator" /></span><input inputmode="decimal" value={dollars(s.shipping.operator_aud)} onchange={(e) => (s!.shipping.operator_aud = cents(e.currentTarget.value))} /></label>
 					</div>
 				</section>
 				<section class="a-card">
 					<h2>Business</h2>
-					<label class="field"><span>ABN</span><input bind:value={s.abn} /></label>
+					<label class="field"><span>ABN<Info term="abn" /></span><input bind:value={s.abn} /></label>
 				</section>
 				<section class="a-card">
 					<h2>Programs</h2>
-					<label class="field"><span>Welcome Code %</span><input type="number" min="0" max="100" bind:value={s.welcome_discount_percent} /></label>
+					<label class="field"><span>Welcome Code %<Info term="welcome_code" /></span><input type="number" min="0" max="100" bind:value={s.welcome_discount_percent} /></label>
 					<div class="a-row">
-						<label class="field"><span>Affiliate Buyer Discount %</span><input type="number" min="0" max="100" bind:value={s.affiliate_default_discount} /></label>
-						<label class="field"><span>Affiliate Commission %</span><input type="number" min="0" max="100" bind:value={s.affiliate_default_commission} /></label>
+						<label class="field"><span>Affiliate Buyer Discount %<Info term="buyer_discount" /></span><input type="number" min="0" max="100" bind:value={s.affiliate_default_discount} /></label>
+						<label class="field"><span>Affiliate Commission %<Info term="commission" /></span><input type="number" min="0" max="100" bind:value={s.affiliate_default_commission} /></label>
 					</div>
 				</section>
 				<section class="a-card">
 					<h2>Refunds</h2>
-					<label class="field"><span>Fulfilment Can Approve Up To (AUD)</span><input inputmode="decimal" value={dollars(s.refund_auto_approve_max_aud)} onchange={(e) => (s!.refund_auto_approve_max_aud = cents(e.currentTarget.value))} /></label>
-					<label class="field"><span>Flag Customer After N Refunds (12 mo)</span><input type="number" min="1" bind:value={s.refund_repeat_threshold} /></label>
+					<label class="field"><span>Fulfilment Can Approve Up To (AUD)<Info term="refund_threshold" /></span><input inputmode="decimal" value={dollars(s.refund_auto_approve_max_aud)} onchange={(e) => (s!.refund_auto_approve_max_aud = cents(e.currentTarget.value))} /></label>
+					<label class="field"><span>Flag Customer After N Refunds (12 mo)<Info term="refund_repeat" /></span><input type="number" min="1" bind:value={s.refund_repeat_threshold} /></label>
 					<p class="hint">Above the limit, or for flagged customers, an owner must approve.</p>
 				</section>
 				<section class="a-card">
-					<h2>Margin Assumptions</h2>
+					<h2>Margin Assumptions<Info term="loss_check" /></h2>
 					<div class="a-row">
-						<label class="field"><span>Stripe Fee %</span><input type="number" step="0.01" min="0" bind:value={s.stripe_fee_pct} /></label>
+						<label class="field"><span>Stripe Fee %<Info term="stripe_fee_est" /></span><input type="number" step="0.01" min="0" bind:value={s.stripe_fee_pct} /></label>
 						<label class="field"><span>Stripe Fixed (AUD)</span><input inputmode="decimal" value={dollars(s.stripe_fee_fixed_aud)} onchange={(e) => (s!.stripe_fee_fixed_aud = cents(e.currentTarget.value))} /></label>
 					</div>
 					<div class="a-row">
-						<label class="field"><span>Est. Shipping / Order (AUD)</span><input inputmode="decimal" value={dollars(s.est_shipping_cost_aud)} onchange={(e) => (s!.est_shipping_cost_aud = cents(e.currentTarget.value))} /></label>
-						<label class="field"><span>Target Margin %</span><input type="number" min="0" max="90" bind:value={s.target_margin_pct} /></label>
+						<label class="field"><span>Est. Shipping / Order (AUD)<Info term="est_shipping" /></span><input inputmode="decimal" value={dollars(s.est_shipping_cost_aud)} onchange={(e) => (s!.est_shipping_cost_aud = cents(e.currentTarget.value))} /></label>
+						<label class="field"><span>Target Margin %<Info term="target_margin" /></span><input type="number" min="0" max="90" bind:value={s.target_margin_pct} /></label>
 					</div>
 					<p class="hint">Used by the sale loss check: below 0 = LOSS, below target = THIN.</p>
 				</section>
 				<section class="a-card">
 					<h2>Inventory Alerts</h2>
-					<label class="field"><span>Daily Low-Stock Email To</span><input type="email" bind:value={s.low_stock_email} /></label>
+					<label class="field"><span>Daily Low-Stock Email To<Info term="low_stock" /></span><input type="email" bind:value={s.low_stock_email} /></label>
 				</section>
 			</div>
 			<div><button class="btn">Save Settings</button></div>

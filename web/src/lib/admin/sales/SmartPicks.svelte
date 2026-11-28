@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
 	import { aud, num, pct } from '../fmt';
@@ -41,19 +42,19 @@
 />
 <div class="row">
 	<p class="hint">
-		{#if kind === 'low_performers'}Worst 90-day sell-through.
-		{:else if kind === 'dead_stock'}No sales in 90 days — cash tied up at average landed cost.
-		{:else if kind === 'overstock'}More than the chosen days of stock cover at the 30-day sales rate.
+		{#if kind === 'low_performers'}Worst 90-day sell-through.<Info term="sell_through" />
+		{:else if kind === 'dead_stock'}No sales in 90 days — cash tied up at average landed cost.<Info term="dead_stock" />
+		{:else if kind === 'overstock'}More than the chosen days of stock cover at the 90-day sales rate.<Info term="overstock" />
 		{:else}Lowest total contribution margin over 90 days.{/if}
 	</p>
-	{#if kind === 'overstock'}<label class="field inl"><span>Days Cover &gt;</span><input type="number" min="30" step="30" bind:value={days} /></label>{/if}
+	{#if kind === 'overstock'}<label class="field inl"><span>Days Cover &gt;<Info term="days_cover" /></span><input type="number" min="30" step="30" bind:value={days} /></label>{/if}
 	{#if kind === 'low_performers' || kind === 'bottom_contribution'}<label class="field inl"><span>N</span><input type="number" min="1" max="50" bind:value={n} /></label>{/if}
 	<button class="btn ghost a-btn" onclick={tickAll} disabled={!items.length}>Tick All</button>
 </div>
 {#if err}<p class="notice err">{err}</p>{/if}
 <div class="scroll">
 	<table class="a-table">
-		<thead><tr><th></th><th>Variant</th><th>SKU</th><th class="r">Stock</th><th class="r">Units 90d</th><th class="r">Sell-Through</th><th class="r">Days Cover</th><th class="r">Contribution</th><th class="r">Cash Tied</th></tr></thead>
+		<thead><tr><th></th><th>Variant</th><th>SKU</th><th class="r">Stock</th><th class="r">Units 90d</th><th class="r">Sell-Through<Info term="sell_through" /></th><th class="r">Days Cover<Info term="days_cover" /></th><th class="r">Contribution<Info term="contribution" /></th><th class="r">Cash Tied<Info term="cash_tied" /></th></tr></thead>
 		<tbody>
 			{#each items as r (r.variant_id)}
 				<tr>

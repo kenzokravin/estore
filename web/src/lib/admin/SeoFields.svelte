@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	let {
 		seo = $bindable({ title: '', description: '', og_image: null }),
 		fallbackTitle = ''
@@ -8,17 +9,17 @@
 <section class="a-card">
 	<h2>SEO</h2>
 	<label class="field">
-		<span>SEO Title</span>
+		<span>SEO Title<Info term="seo_title" /></span>
 		<input bind:value={seo.title} placeholder={fallbackTitle} />
 		<span class="counter" class:over={(seo.title || fallbackTitle).length > 60}>{(seo.title || fallbackTitle).length} / 60</span>
 	</label>
 	<label class="field">
-		<span>Meta Description</span>
+		<span>Meta Description<Info term="meta_description" /></span>
 		<textarea bind:value={seo.description} rows="3" style="min-height:80px"></textarea>
 		<span class="counter" class:over={seo.description.length > 160}>{seo.description.length} / 160</span>
 	</label>
 	<label class="field">
-		<span>OG Image URL</span>
+		<span>OG Image URL<Info term="og_image" /></span>
 		<input bind:value={seo.og_image} placeholder="Auto from cover / first image" />
 	</label>
 	<div class="preview" aria-label="Search preview">

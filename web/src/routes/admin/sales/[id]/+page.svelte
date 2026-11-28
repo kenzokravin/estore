@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -296,7 +297,7 @@
 							<label class="field"><span>Ends (Sydney) — blank = manual</span><input type="datetime-local" value={isoToSyd(s.ends_at)} onchange={(e) => (s!.ends_at = sydToIso(e.currentTarget.value))} /></label>
 						</section>
 						<section class="a-card">
-							<h2>Codes</h2>
+							<h2>Codes<Info term="block_codes" /></h2>
 							<label class="check"><input type="checkbox" bind:checked={s.block_codes} /> Block all discount codes during this sale</label>
 							<p class="hint">{s.block_codes ? 'Checkout rejects every code while this sale applies.' : 'Codes still work unless they have “exclude sale items”. Loss check includes the worst case.'}</p>
 						</section>
@@ -321,7 +322,7 @@
 			</fieldset>
 
 			<section class="a-card" style="margin-top:20px">
-				<h2>Loss Check {checking ? '· Updating…' : ''}</h2>
+				<h2>Loss Check<Info term="loss_check" /> {checking ? '· Updating…' : ''}</h2>
 				{#if check}<LossTable rows={check.variants} bind:excluded={s.exclude_variant_ids} readonly={!editable} />{:else}<p class="label">Calculating…</p>{/if}
 			</section>
 		{/if}

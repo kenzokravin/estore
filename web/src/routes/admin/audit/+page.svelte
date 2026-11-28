@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
 	import { qs } from '$lib/admin/api';
@@ -41,7 +42,7 @@
 
 <div class="a-page">
 	<header class="a-head">
-		<div><p class="label">Owner Only · {total} entries</p><h1>Audit Log</h1></div>
+		<div><p class="label">Owner Only · {total} entries</p><h1>Audit Log<Info term="audit_log" /></h1></div>
 		<div class="actions"><a class="btn ghost a-btn" href="/api/admin/audit.csv{qs(filters)}">Export CSV</a></div>
 	</header>
 

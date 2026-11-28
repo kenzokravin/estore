@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm, qs } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
 	import { aud, dt } from '$lib/admin/fmt';
@@ -63,7 +64,7 @@
 
 <div class="a-page">
 	<header class="a-head"><div><p class="label">Sell</p><h1>Returns & Refunds</h1></div></header>
-	<p class="notice">Refunds up to <strong class="mono">{aud(max)}</strong> can be approved by fulfilment. Above that, or for customers flagged for repeat refunds, an owner must approve. Change thresholds in Settings.</p>
+	<p class="notice">Refunds up to <strong class="mono">{aud(max)}</strong><Info term="refund_threshold" /> can be approved by fulfilment. Above that, or for customers flagged for repeat refunds<Info term="refund_repeat" />, an owner must approve. Change thresholds in Settings.</p>
 	<div class="chips" style="margin-top:16px">
 		{#each [['pending', 'Pending'], ['approved', 'Approved'], ['processed', 'Processed'], ['rejected', 'Rejected'], ['', 'All']] as [v, l] (v)}<button class:on={status === v} onclick={() => (status = v)}>{l}</button>{/each}
 	</div>

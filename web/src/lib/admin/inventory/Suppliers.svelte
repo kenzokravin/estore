@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { adm } from '../api';
 	import { load } from '../mock';
 	import { CURRENCIES } from '$lib/currency';
@@ -50,13 +51,13 @@
 		</div>
 		<div class="a-row">
 			<label class="field"><span>Currency</span><select bind:value={edit.currency}>{#each CURRENCIES as c (c)}<option>{c}</option>{/each}<option>CNY</option><option>INR</option><option>VND</option></select></label>
-			<label class="field"><span>Lead Time (Days)</span><input type="number" min="0" bind:value={edit.lead_days} /></label>
+			<label class="field"><span>Lead Time (Days)<Info term="lead_time" /></span><input type="number" min="0" bind:value={edit.lead_days} /></label>
 		</div>
 		<div class="row"><button class="btn a-btn">Save</button><button type="button" class="btn ghost a-btn" onclick={() => (edit = null)}>Cancel</button></div>
 	</form>
 {/if}
 <table class="a-table">
-	<thead><tr><th>Name</th><th>Contact</th><th>Email</th><th>Currency</th><th class="r">Lead Days</th><th></th></tr></thead>
+	<thead><tr><th>Name</th><th>Contact</th><th>Email</th><th>Currency</th><th class="r">Lead Days<Info term="lead_time" /></th><th></th></tr></thead>
 	<tbody>
 		{#each items as s (s.id)}
 			<tr>

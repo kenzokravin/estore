@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Info from '$lib/admin/Info.svelte';
 	import { qs } from '../api';
 	import { load } from '../mock';
 	import { aud, dt } from '../fmt';
@@ -29,7 +30,7 @@
 </div>
 {#if err}<p class="notice err">{err}</p>{/if}
 <table class="a-table">
-	<thead><tr><th>When</th><th>Variant</th><th class="r">Qty</th><th>Reason</th><th>Ref</th><th class="r">Unit Cost</th><th>By</th></tr></thead>
+	<thead><tr><th>When</th><th>Variant</th><th class="r">Qty</th><th>Reason<Info term="movement" /></th><th>Ref</th><th class="r">Unit Cost<Info term="landed_cost" /></th><th>By</th></tr></thead>
 	<tbody>
 		{#each items as m (m.id)}
 			<tr>
