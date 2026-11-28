@@ -28,19 +28,19 @@
 		}
 	]);
 
-	type Tile = { href: string; kicker: string; title: string; src: string; w: number; h: number; alt: string; pos: string };
+	type Tile = { href: string; kicker: string; title: string; cta: string; src: string; w: number; h: number; alt: string; pos: string };
 	const P1 = { src: '/placeholders/placeholder1.jpg', w: 800, h: 533 };
 	const P2 = { src: '/placeholders/placeholder2.jpg', w: 800, h: 600 };
 	const P3 = { src: '/placeholders/placeholder3.jpg', w: 3008, h: 2008 };
 
 	const duo: Tile[] = [
-		{ href: '/collections/fishing', kicker: 'Collection', title: 'Fishing', ...P2, alt: 'Man in a short-sleeve shirt at the bow of a boat', pos: '40% 50%' },
-		{ href: '/collections/sailing', kicker: 'Collection', title: 'Sailing', ...P1, alt: 'Two people relaxing on the deck of a yacht', pos: '62% 50%' }
+		{ href: '/collections/fishing', kicker: 'Collection', title: 'Fishing', cta: 'Shop Fishing', ...P2, alt: 'Man in a short-sleeve shirt at the bow of a boat', pos: '40% 50%' },
+		{ href: '/collections/sailing', kicker: 'Collection', title: 'Sailing', cta: 'Shop Sailing', ...P1, alt: 'Two people relaxing on the deck of a yacht', pos: '62% 50%' }
 	];
 	const trio: Tile[] = [
-		{ href: '/collections/gear', kicker: 'Collection', title: 'Gear', ...P1, alt: 'Man in a white polo seated on a yacht deck', pos: '18% 50%' },
-		{ href: '/shop', kicker: 'Everything', title: 'Shop All', ...P2, alt: 'White sail against a clear sky', pos: '88% 40%' },
-		{ href: '/operators', kicker: 'For Operators', title: 'Commercial Accounts', ...P3, alt: 'Calm water off the stern of a boat', pos: '92% 55%' }
+		{ href: '/collections/gear', kicker: 'Collection', title: 'Gear', cta: 'Shop Gear', ...P1, alt: 'Man in a white polo seated on a yacht deck', pos: '18% 50%' },
+		{ href: '/shop', kicker: 'Everything', title: 'Shop All', cta: 'Browse All', ...P2, alt: 'White sail against a clear sky', pos: '88% 40%' },
+		{ href: '/operators', kicker: 'For Operators', title: 'Commercial Accounts', cta: 'Apply Now', ...P3, alt: 'Calm water off the stern of a boat', pos: '92% 55%' }
 	];
 </script>
 
@@ -65,13 +65,20 @@
 	</div>
 </section>
 
+<nav class="quick wrap" aria-label="Quick Links">
+	<a class="btn" href="/shop">Shop All</a>
+	<a class="btn ghost" href="/collections">Collections</a>
+	<a class="btn ghost" href="/journal">Journal</a>
+	<a class="btn ghost" href="/operators">Commercial Accounts</a>
+</nav>
+
 <nav class="blocks" aria-label="Explore">
 	<div class="row duo">
 		{#each duo as t (t.href)}
 			<a class="tile" href={t.href}>
 				<img class="cover" src={t.src} alt={t.alt} width={t.w} height={t.h} loading="lazy" decoding="async" style="object-position: {t.pos}" />
 				<span class="shade" aria-hidden="true"></span>
-				<span class="cap"><span class="kicker">{t.kicker}</span><span class="t">{t.title}</span></span>
+				<span class="cap"><span class="kicker">{t.kicker}</span><span class="t">{t.title}</span><span class="btn light cta">{t.cta} <Icon name="arrow" size={14} /></span></span>
 			</a>
 		{/each}
 	</div>
@@ -82,6 +89,7 @@
 		<span class="cap">
 			<span class="kicker">{data.latest ? `Journal — ${data.latest.title}` : 'Journal'}</span>
 			<span class="t">Field Notes</span>
+			<span class="btn light cta">Read The Journal <Icon name="arrow" size={14} /></span>
 		</span>
 	</a>
 
@@ -90,7 +98,7 @@
 			<a class="tile" href={t.href}>
 				<img class="cover" src={t.src} alt={t.alt} width={t.w} height={t.h} loading="lazy" decoding="async" style="object-position: {t.pos}" />
 				<span class="shade" aria-hidden="true"></span>
-				<span class="cap"><span class="kicker">{t.kicker}</span><span class="t">{t.title}</span></span>
+				<span class="cap"><span class="kicker">{t.kicker}</span><span class="t">{t.title}</span><span class="btn light cta">{t.cta} <Icon name="arrow" size={14} /></span></span>
 			</a>
 		{/each}
 	</div>
@@ -217,6 +225,24 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.cta {
+		margin-top: clamp(16px, 2vw, 24px);
+		pointer-events: none; /* the whole tile is the link */
+	}
+	@media (hover: hover) {
+		.tile:hover .cta {
+			background: transparent;
+			color: var(--white);
+			border-color: var(--white);
+		}
+	}
+	.quick {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 10px;
+		padding-block: clamp(20px, 3vw, 32px);
 	}
 	.tile:focus-visible {
 		outline-offset: -4px;

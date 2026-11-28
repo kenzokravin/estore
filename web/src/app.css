@@ -293,3 +293,10 @@ textarea {
 		scroll-behavior: auto !important;
 	}
 }
+
+/* Required-field marker (the input's `required` attribute carries the semantics). */
+.req {
+	color: var(--danger);
+	margin-left: 2px;
+	font-weight: 600;
+}
