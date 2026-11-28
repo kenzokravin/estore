@@ -5,3 +5,11 @@ web/.svelte-kit/
 web/build/
 api/target/
 .DS_Store
+
+# from GitHub template
+**/*.rs.bk
+**/mutants.out*/
+*.pdb
+debug
+rustc-ice-*.txt
+target
