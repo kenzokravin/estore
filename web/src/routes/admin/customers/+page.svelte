@@ -53,24 +53,26 @@
 		<label class="field"><span>Newsletter</span><select bind:value={nl}><option value="">Any</option><option value="true">Subscribed</option><option value="false">Not Subscribed</option></select></label>
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Customer</th><th>Segment</th><th class="r">Orders</th><th class="r">LTV<Info term="customer_ltv" /></th><th>Last Order</th><th>First Channel<Info term="first_touch" /></th><th>Newsletter</th></tr></thead>
-		<tbody>
-			{#each rows as c (c.id)}
-				<tr class="click" onclick={() => goto(`/admin/customers/${c.id}`)}>
-					<td><a href="/admin/customers/{c.id}">{c.name ?? c.email}</a><br /><span class="mono label">{c.email}</span></td>
-					<td><span class="pill" class:on={c.segment === 'Champions'} class:draft={c.segment === 'At Risk' || c.segment === "Can't Lose"}>{c.segment}</span></td>
-					<td class="r mono">{c.orders}</td>
-					<td class="r mono">{aud(c.ltv_aud)}</td>
-					<td class="mono">{date(c.last_order_at)}</td>
-					<td>{c.first_channel ?? '—'}</td>
-					<td>{c.newsletter ? 'Yes' : '—'}</td>
-				</tr>
-			{:else}
-				<tr><td colspan="7" class="a-empty">No customers match.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Customer</th><th>Segment</th><th class="r">Orders</th><th class="r">LTV<Info term="customer_ltv" /></th><th>Last Order</th><th>First Channel<Info term="first_touch" /></th><th>Newsletter</th></tr></thead>
+			<tbody>
+				{#each rows as c (c.id)}
+					<tr class="click" onclick={() => goto(`/admin/customers/${c.id}`)}>
+						<td><a href="/admin/customers/{c.id}">{c.name ?? c.email}</a><br /><span class="mono label">{c.email}</span></td>
+						<td><span class="pill" class:on={c.segment === 'Champions'} class:draft={c.segment === 'At Risk' || c.segment === "Can't Lose"}>{c.segment}</span></td>
+						<td class="r mono">{c.orders}</td>
+						<td class="r mono">{aud(c.ltv_aud)}</td>
+						<td class="mono">{date(c.last_order_at)}</td>
+						<td>{c.first_channel ?? '—'}</td>
+						<td>{c.newsletter ? 'Yes' : '—'}</td>
+					</tr>
+				{:else}
+					<tr><td colspan="7" class="a-empty">No customers match.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 	<div class="a-pager">
 		<button class="btn ghost a-btn" disabled={pg <= 1} onclick={() => pg--}>Prev</button>
 		<span>Page {pg}</span>

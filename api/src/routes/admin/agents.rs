@@ -256,8 +256,9 @@ async fn dashboard(State(st): State<AppState>, a: AdminUser, Query(q): Query<Ran
     // [lo, hi) in Sydney wall time.
     let bounds = "($1::date::timestamp AT TIME ZONE 'Australia/Sydney')";
     let upper = "(($2::date + 1)::timestamp AT TIME ZONE 'Australia/Sydney')";
-    let mut conn = st.db.acquire().await?;
-    sqlx::query("SET statement_timeout = '30s'").execute(&mut *conn).await?;
+    // Read-only tx so SET LOCAL ends with it (a bare SET would stick to the pooled connection).
+    let mut conn = st.db.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '30s'").execute(&mut *conn).await?;
 
     let by_tier: Vec<(i16, i64, i64, i64)> = sqlx::query_as(&format!(
         "SELECT agent_tier, count(*), COALESCE(sum(total_aud), 0)::bigint, COALESCE(sum(total_aud) FILTER (WHERE status = 'partially_refunded'), 0)::bigint

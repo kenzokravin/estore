@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { aud } from '$lib/admin/fmt';
+	import { aud, date } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
@@ -34,21 +34,23 @@
 		</label>
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Code</th><th>Discount</th><th>Source</th><th class="r">Uses</th><th>Ends</th><th>Status</th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				<tr class="click" onclick={() => goto(`/admin/discounts/${r.id}`)}>
-					<td class="mono"><a href="/admin/discounts/{r.id}">{r.code}</a></td>
-					<td>{label(r)}</td>
-					<td><span class="pill">{r.source}</span></td>
-					<td class="r mono">{r.uses}{r.usage_limit ? ` / ${r.usage_limit}` : ''}</td>
-					<td class="mono">{r.ends_at ? new Date(r.ends_at).toLocaleDateString('en-AU') : '—'}</td>
-					<td><span class="pill" class:on={r.active && !expired(r)} class:off={!r.active || expired(r)}>{expired(r) ? 'Expired' : r.active ? 'Active' : 'Paused'}</span></td>
-				</tr>
-			{:else}
-				<tr><td colspan="6" class="a-empty">No codes.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Code</th><th>Discount</th><th>Source</th><th class="r">Uses</th><th>Ends</th><th>Status</th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					<tr class="click" onclick={() => goto(`/admin/discounts/${r.id}`)}>
+						<td class="mono"><a href="/admin/discounts/{r.id}">{r.code}</a></td>
+						<td>{label(r)}</td>
+						<td><span class="pill">{r.source}</span></td>
+						<td class="r mono">{r.uses}{r.usage_limit ? ` / ${r.usage_limit}` : ''}</td>
+						<td class="mono">{date(r.ends_at)}</td>
+						<td><span class="pill" class:on={r.active && !expired(r)} class:off={!r.active || expired(r)}>{expired(r) ? 'Expired' : r.active ? 'Active' : 'Paused'}</span></td>
+					</tr>
+				{:else}
+					<tr><td colspan="6" class="a-empty">No codes.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>

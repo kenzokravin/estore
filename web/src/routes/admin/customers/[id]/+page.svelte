@@ -74,21 +74,25 @@
 			<div class="a-stack">
 				<section class="a-card">
 					<h2>Orders</h2>
-					<table class="a-table">
-						<thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Total</th></tr></thead>
-						<tbody>
-							{#each c.orders as o (o.number)}
-								<tr><td class="mono"><a href="/admin/orders/{o.number}">#{o.number}</a></td><td class="mono">{date(o.placed_at)}</td><td><span class="pill {o.status}">{o.status}</span></td><td class="r mono">{aud(o.total_aud)}</td></tr>
-							{/each}
-						</tbody>
-					</table>
+					<div class="a-scroll">
+						<table class="a-table">
+							<thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Total</th></tr></thead>
+							<tbody>
+								{#each c.orders as o (o.number)}
+									<tr><td class="mono"><a href="/admin/orders/{o.number}">#{o.number}</a></td><td class="mono">{date(o.placed_at)}</td><td><span class="pill {o.status}">{o.status}</span></td><td class="r mono">{aud(o.total_aud)}</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 				</section>
 				<section class="a-card">
 					<h2>Refunds</h2>
 					{#if c.refunds.length}
-						<table class="a-table">
-							<tbody>{#each c.refunds as r, i (i)}<tr><td class="mono">#{r.order_number}</td><td class="mono">{date(r.at)}</td><td><span class="pill">{r.status}</span></td><td class="r mono">{aud(r.amount_aud)}</td></tr>{/each}</tbody>
-						</table>
+						<div class="a-scroll">
+							<table class="a-table">
+								<tbody>{#each c.refunds as r, i (i)}<tr><td class="mono">#{r.order_number}</td><td class="mono">{date(r.at)}</td><td><span class="pill">{r.status}</span></td><td class="r mono">{aud(r.amount_aud)}</td></tr>{/each}</tbody>
+							</table>
+						</div>
 					{:else}<p class="muted">None.</p>{/if}
 				</section>
 			</div>

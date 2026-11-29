@@ -96,6 +96,23 @@ TAG=latest
 
 Copy `docker-compose.yml` and `Caddyfile` to `/opt/southstar/`.
 
+### 2.1 Least-privilege database roles (do before launch)
+
+After the first deploy has created the schema, run `docs/db-roles.sql` once as the master user
+(`psql "$MASTER_URL" -f docs/db-roles.sql`, passwords edited first). Then in `.env`:
+
+```env
+MIGRATE_DATABASE_URL=postgres://southstar_owner:<pw>@<endpoint>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/ssl/rds-ca.pem
+DATABASE_URL=postgres://southstar_app:<pw>@<endpoint>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/ssl/rds-ca.pem
+```
+
+Migrations run as the owner; the running app can only read/write rows (no `ALTER`, `DROP`, `TRUNCATE`,
+trigger changes, or updates/deletes on `audit_log` / `ledger_entries`). Download the AWS RDS CA bundle
+to `/etc/ssl/rds-ca.pem` and mount it into the api container so `verify-full` checks the server
+certificate. The `web` container no longer reads `.env` (it gets only `PUBLIC_*`, `API_URL`, `ORIGIN`,
+`MEDIA_BASE_URL` from compose), so server secrets never reach it. With `PUBLIC_SITE_URL` on https the
+api refuses to start without `SESSION_SECRET` and `AGENT_SECRET_KEY`.
+
 ---
 
 ## 3. CI/CD (GitHub Actions)

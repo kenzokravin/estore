@@ -64,6 +64,7 @@ async fn run(st: &AppState) -> anyhow::Result<()> {
     }
     sqlx::query("DELETE FROM agent_idempotency WHERE created_at < now() - interval '24 hours'").execute(&st.db).await?;
     sqlx::query("DELETE FROM agent_failures WHERE at < now() - interval '90 days'").execute(&st.db).await?;
+    sqlx::query("DELETE FROM search_terms_daily WHERE day < current_date - 90").execute(&st.db).await?;
     if let Err(e) = crate::reorder::expire_stale(st).await {
         tracing::warn!(error = %e, "stale reorder expiry failed");
     }

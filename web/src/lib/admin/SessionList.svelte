@@ -36,21 +36,23 @@
 </script>
 
 {#if items.length}
-	<table class="a-table sl">
-		<thead><tr>{#if showEmail}<th>Admin</th>{/if}<th>Device</th><th>Network</th><th>Signed In</th><th>Last Seen</th><th>Expires</th></tr></thead>
-		<tbody>
-			{#each items as s (s.id)}
-				<tr>
-					{#if showEmail}<td>{s.email}{#if s.current}<span class="you">This Session</span>{/if}</td>{/if}
-					<td>{device(s.user_agent)}{#if !showEmail && s.current}<span class="you">This Session</span>{/if}</td>
-					<td class="mono">{s.ip_net ?? '—'}</td>
-					<td class="mono">{ago(s.created_at)}</td>
-					<td class="mono">{ago(s.last_seen_at)}</td>
-					<td class="mono">{ago(s.expires_at)}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table sl">
+			<thead><tr>{#if showEmail}<th>Admin</th>{/if}<th>Device</th><th>Network</th><th>Signed In</th><th>Last Seen</th><th>Expires</th></tr></thead>
+			<tbody>
+				{#each items as s (s.id)}
+					<tr>
+						{#if showEmail}<td>{s.email}{#if s.current}<span class="you">This Session</span>{/if}</td>{/if}
+						<td>{device(s.user_agent)}{#if !showEmail && s.current}<span class="you">This Session</span>{/if}</td>
+						<td class="mono">{s.ip_net ?? '—'}</td>
+						<td class="mono">{ago(s.created_at)}</td>
+						<td class="mono">{ago(s.last_seen_at)}</td>
+						<td class="mono">{ago(s.expires_at)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {:else}
 	<p class="none">No active sessions.</p>
 {/if}

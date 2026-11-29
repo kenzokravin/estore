@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -145,15 +146,17 @@
 			<div class="a-stack">
 				<section class="a-card">
 					<h2>Items</h2>
-					<table class="a-table">
-						<thead><tr><th>Item</th><th>SKU</th><th class="r">Qty</th><th class="r">Restocked</th><th class="r">Total</th></tr></thead>
-						<tbody>
-							{#each o.items as it, i (i)}
-								<tr><td>{it.title}<br /><span class="label">{Object.values(it.options ?? {}).join(' / ')}</span></td><td class="mono">{it.sku}</td><td class="r mono">{it.qty}</td><td class="r mono">{it.restocked_qty ?? 0}</td><td class="r mono">{it.line.formatted}</td></tr>
-							{/each}
-						</tbody>
-						<tfoot><tr><td colspan="4" class="r label">Total{o.code ? ` (code ${o.code})` : ''}</td><td class="r mono"><strong>{o.total.formatted}</strong></td></tr></tfoot>
-					</table>
+					<div class="a-scroll">
+						<table class="a-table">
+							<thead><tr><th>Item</th><th>SKU</th><th class="r">Qty</th><th class="r">Restocked</th><th class="r">Total</th></tr></thead>
+							<tbody>
+								{#each o.items as it, i (i)}
+									<tr><td>{it.title}<br /><span class="label">{Object.values(it.options ?? {}).join(' / ')}</span></td><td class="mono">{it.sku}</td><td class="r mono">{it.qty}</td><td class="r mono">{it.restocked_qty ?? 0}</td><td class="r mono">{it.line.formatted}</td></tr>
+								{/each}
+							</tbody>
+							<tfoot><tr><td colspan="4" class="r label">Total{o.code ? ` (code ${o.code})` : ''}</td><td class="r mono"><strong>{o.total.formatted}</strong></td></tr></tfoot>
+						</table>
+					</div>
 				</section>
 
 				{#if refunding}
@@ -166,23 +169,25 @@
 							</label>
 							<label class="field grow"><span>Reason</span><input bind:value={rfReason} maxlength="1000" placeholder="e.g. Damaged in transit" /></label>
 						</div>
-						<table class="a-table">
-							<thead><tr><th>Item</th><th class="r">Sold</th><th class="r">Already Restocked</th><th class="r">Restock Now<Info term="restock" /></th></tr></thead>
-							<tbody>
-								{#each o.items as it (it.id)}
-									<tr>
-										<td>{it.title}<br /><span class="label">{it.sku}</span></td>
-										<td class="r mono">{it.qty}</td>
-										<td class="r mono">{it.restocked_qty ?? 0}</td>
-										<td class="r">
-											{#if left(it) > 0}
-												<input class="input sm mono qty" type="number" min="0" max={left(it)} step="1" bind:value={rfQty[it.id]} aria-label="Units of {it.sku} to restock" />
-											{:else}<span class="label">—</span>{/if}
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
+						<div class="a-scroll">
+							<table class="a-table">
+								<thead><tr><th>Item</th><th class="r">Sold</th><th class="r">Already Restocked</th><th class="r">Restock Now<Info term="restock" /></th></tr></thead>
+								<tbody>
+									{#each o.items as it (it.id)}
+										<tr>
+											<td>{it.title}<br /><span class="label">{it.sku}</span></td>
+											<td class="r mono">{it.qty}</td>
+											<td class="r mono">{it.restocked_qty ?? 0}</td>
+											<td class="r">
+												{#if left(it) > 0}
+													<input class="input sm mono qty" type="number" min="0" max={left(it)} step="1" bind:value={rfQty[it.id]} aria-label="Units of {it.sku} to restock" />
+												{:else}<span class="label">—</span>{/if}
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
 						<p class="label">Only the units entered go back into stock. Leave all at 0 to refund without restocking.</p>
 						<div class="actions">
 							<button class="btn" disabled={rfBusy}>{rfBusy ? 'Refunding…' : 'Issue Refund'}</button>
@@ -209,7 +214,7 @@
 				<section class="a-card">
 					<h2>Customer</h2>
 					<p>{o.email}</p>
-					<p class="label">Placed {new Date(o.placed_at).toLocaleString('en-AU')}</p>
+					<p class="label">Placed {dt(o.placed_at)}</p>
 					<p class="label">Channel<Info term="channel" />: {o.channel}</p>
 				</section>
 				{#if o.shipping_address}
@@ -228,7 +233,7 @@
 						{#each [...(o.events ?? [])].reverse() as ev, i (i)}
 							<li>
 								<span class="mono t">{ev.type}</span>
-								<span class="label">{new Date(ev.at).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })} · {ev.actor}</span>
+								<span class="label">{dt(ev.at)} · {ev.actor}</span>
 								{#if ev.data && Object.keys(ev.data).length}<span class="dd mono">{Object.entries(ev.data).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</span>{/if}
 							</li>
 						{:else}

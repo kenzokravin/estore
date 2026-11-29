@@ -103,6 +103,7 @@ async fn create(
     Json(b): Json<Body>,
 ) -> AppResult<(CookieJar, Json<Value>)> {
     st.limits.checkout.ip(client.ip)?;
+    crate::settings::ensure_open(&st.db).await?;
     let currency = money::normalize(b.currency.as_deref());
     let (cart_id, jar) = ensure_cart(&st, jar, c.as_ref().map(|c| c.id)).await?;
     let priced = cart::price_cart(&st.db, cart_id, &currency, c.as_ref()).await?;

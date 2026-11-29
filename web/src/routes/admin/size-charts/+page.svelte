@@ -167,25 +167,27 @@
 		</form>
 	{/if}
 
-	<table class="a-table">
-		<thead><tr><th>Name</th><th>Columns</th><th class="r">Rows</th><th class="r">Products</th><th></th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				<tr>
-					<td>{r.name}</td>
-					<td class="mono">{r.data.columns.join(' · ')} ({r.data.unit})</td>
-					<td class="r mono">{r.data.rows.length}</td>
-					<td class="r mono">{r.products}</td>
-					<td class="r">
-						<button class="btn ghost a-btn" onclick={() => edit(r)}>Edit</button>
-						<button class="btn ghost a-btn" onclick={() => del(r)}>Delete</button>
-					</td>
-				</tr>
-			{:else}
-				<tr><td colspan="5" class="a-empty">No size charts yet.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Name</th><th>Columns</th><th class="r">Rows</th><th class="r">Products</th><th></th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					<tr>
+						<td>{r.name}</td>
+						<td class="mono">{r.data.columns.join(' · ')} ({r.data.unit})</td>
+						<td class="r mono">{r.data.rows.length}</td>
+						<td class="r mono">{r.products}</td>
+						<td class="r">
+							<button class="btn ghost a-btn" onclick={() => edit(r)}>Edit</button>
+							<button class="btn ghost a-btn" onclick={() => del(r)}>Delete</button>
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="5" class="a-empty">No size charts yet.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 <style>

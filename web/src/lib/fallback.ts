@@ -323,6 +323,9 @@ export const fallback = {
 		const s = SEEDS.find((x) => x.slug === slug);
 		return s ? toProduct(s, cur) : null;
 	},
+	shopCategories(): { items: { slug: string; label: string; image: Image | null }[] } {
+		return { items: ['fishing', 'sailing', 'swim', 'gear'].map((slug) => ({ slug, label: COLLECTIONS[slug].title, image: COLLECTIONS[slug].hero })) };
+	},
 	collections(): { items: CollectionRef[] } {
 		return {
 			items: Object.entries(COLLECTIONS)
@@ -379,6 +382,8 @@ export const fallback = {
 	},
 	settings(cur: string): PublicSettings {
 		return {
+			pause: { enabled: false, headline: 'Back Soon', message: '', newsletter: true },
+			banners: [],
 			socials: { instagram: '#', youtube: '#', facebook: '#', tiktok: '#' },
 			abn: '00 000 000 000',
 			free_shipping_threshold: price(15000, cur),

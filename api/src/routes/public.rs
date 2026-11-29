@@ -26,6 +26,9 @@ pub fn router() -> Router<AppState> {
         .route("/products/{slug}/recommendations", get(recommendations))
         .route("/collections", get(list_collections))
         .route("/collections/{slug}", get(get_collection))
+        .route("/shop/categories", get(shop_categories))
+        .route("/search/trending", get(trending_searches))
+        .route("/shop/popular", get(popular_products))
         .route("/posts", get(list_posts))
         .route("/posts/archive", get(posts_archive))
         .route("/posts/{slug}", get(get_post))
@@ -55,6 +58,8 @@ struct ListQ {
     size: Option<String>,
     /// Colour values, comma separated (OR).
     colour: Option<String>,
+    /// mens, womens, unisex, kids — comma separated (OR).
+    gender: Option<String>,
     /// Bounds in the request currency's minor units (compared on the AUD effective price at the current FX rate).
     price_min: Option<i64>,
     price_max: Option<i64>,
@@ -78,6 +83,50 @@ pub fn csv(s: Option<&str>) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
+const GENDER_ORDER: &str = "ARRAY['womens', 'mens', 'unisex', 'kids']";
+
+/// Gender filter values (whitelisted; unknown values dropped).
+pub fn genders(s: Option<&str>) -> Option<Vec<String>> {
+    csv(s)
+        .map(|v| v.into_iter().map(|g| g.to_lowercase()).filter(|g| ["mens", "womens", "unisex", "kids"].contains(&g.as_str())).collect::<Vec<_>>())
+        .filter(|v| !v.is_empty())
+}
+
+/// Normalised search term for trending: lowercase, single spaces, 2–40 chars of letters/digits/space/-/'.
+fn trend_term(t: &str) -> Option<String> {
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let n = t.chars().count();
+    ((2..=40).contains(&n) && t.chars().all(|c| c.is_alphanumeric() || " -'".contains(c))).then_some(t)
+}
+
+/// Count a search that returned results (fire-and-forget; never slows or fails the response).
+/// Cached responses don't reach here, which also caps how fast one term can climb.
+fn record_search(st: &AppState, term: &str) {
+    let Some(t) = trend_term(term) else { return };
+    let db = st.db.clone();
+    tokio::spawn(async move {
+        let _ = sqlx::query(
+            "INSERT INTO search_terms_daily (day, term) VALUES ((now() AT TIME ZONE 'Australia/Sydney')::date, $1)
+             ON CONFLICT (day, term) DO UPDATE SET n = search_terms_daily.n + 1",
+        )
+        .bind(t)
+        .execute(&db)
+        .await;
+    });
+}
+
+/// Top searches over the last 14 days (at least 2 searches each), for the search overlay (PLAN 64).
+async fn trending_searches(State(st): State<AppState>) -> AppResult<Json<Value>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT term FROM search_terms_daily
+         WHERE day >= (now() AT TIME ZONE 'Australia/Sydney')::date - 13
+         GROUP BY term HAVING sum(n) >= 2 ORDER BY sum(n) DESC, term LIMIT 8",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!({ "terms": rows.into_iter().map(|r| r.0).collect::<Vec<_>>() })))
+}
+
 const RELEVANCE: &str = "ts_rank(p.search, websearch_to_tsquery('english', $2)) DESC, similarity(p.title, $2) DESC, p.id";
 const FEATURED: &str = "p.featured DESC, p.sort, p.created_at DESC, p.id";
 
@@ -94,7 +143,8 @@ pub fn sort_sql(sort: Option<&str>, has_q: bool) -> Option<&'static str> {
 }
 
 /// Shared CTEs for the product page + facets. Binds: $1 collections, $2 q, $3 featured, $4 sizes,
-/// $5 colours, $6 in_stock, $7 on_sale, $8 price_min_aud, $9 price_max_aud.
+/// $5 colours, $6 in_stock, $7 on_sale, $8 price_min_aud, $9 price_max_aud, $10 genders.
+/// Gender: unisex products also match `mens` / `womens` (PLAN 63).
 /// `vflag` = one row per variant of a matching active product, with its effective AUD price (live
 /// sales applied, mirroring money::sale_amount) and one boolean per filter, so every facet can apply
 /// "all filters except its own" (disjunctive faceting) without another scan.
@@ -103,14 +153,17 @@ WITH pf AS (
     SELECT p.id,
            ($1::text[] IS NULL OR EXISTS (
                SELECT 1 FROM collection_products cp JOIN collections c ON c.id = cp.collection_id
-               WHERE cp.product_id = p.id AND c.slug = ANY($1))) AS coll_ok
+               WHERE cp.product_id = p.id AND c.slug = ANY($1))) AS coll_ok,
+           p.gender,
+           ($10::text[] IS NULL OR p.gender = ANY($10)
+              OR (p.gender = 'unisex' AND $10 && ARRAY['mens', 'womens'])) AS g_ok
     FROM products p
     WHERE p.status = 'active'
       AND ($2::text IS NULL OR p.search @@ websearch_to_tsquery('english', $2) OR p.title % $2)
       AND ($3::bool IS NOT TRUE OR p.featured)
 ),
 vf AS (
-    SELECT v.product_id, pf.coll_ok, x.eff,
+    SELECT v.product_id, pf.coll_ok, pf.gender, pf.g_ok, x.eff,
            COALESCE(v.options->>'Size', v.options->>'Volume') AS size,
            v.options->>'Colour' AS colour,
            v.stock > 0 AS in_stock,
@@ -160,6 +213,7 @@ struct Facets {
     collections: Vec<FacetCollection>,
     sizes: Vec<FacetValue>,
     colours: Vec<FacetValue>,
+    genders: Vec<FacetValue>,
     price_min: Option<Money>,
     price_max: Option<Money>,
     in_stock: i64,
@@ -192,6 +246,7 @@ async fn list_products(
     let colls = csv(q.collection.as_deref());
     let sizes = csv(q.size.as_deref());
     let colours = csv(q.colour.as_deref());
+    let genders = genders(q.gender.as_deref());
     let featured = q.featured.filter(|f| *f);
     let in_stock = q.in_stock.filter(|f| *f);
     let on_sale = q.on_sale.filter(|f| *f);
@@ -201,21 +256,25 @@ async fn list_products(
         SELECT
           (SELECT COALESCE(jsonb_agg(jsonb_build_object('value', size, 'count', n) ORDER BY {SIZE_ORDER}), '[]')
              FROM (SELECT size, count(DISTINCT product_id) AS n FROM vflag
-                   WHERE size IS NOT NULL AND coll_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY size) s),
+                   WHERE size IS NOT NULL AND coll_ok AND c_ok AND st_ok AND sa_ok AND pr_ok AND g_ok GROUP BY size) s),
           (SELECT COALESCE(jsonb_agg(jsonb_build_object('value', colour, 'count', n) ORDER BY colour), '[]')
              FROM (SELECT colour, count(DISTINCT product_id) AS n FROM vflag
-                   WHERE colour IS NOT NULL AND coll_ok AND s_ok AND st_ok AND sa_ok AND pr_ok GROUP BY colour) s),
+                   WHERE colour IS NOT NULL AND coll_ok AND s_ok AND st_ok AND sa_ok AND pr_ok AND g_ok GROUP BY colour) s),
           (SELECT COALESCE(jsonb_agg(jsonb_build_object('slug', c.slug, 'title', c.title, 'count', COALESCE(n.n, 0)) ORDER BY c.sort, c.title), '[]')
              FROM collections c
              LEFT JOIN (SELECT cp.collection_id, count(DISTINCT cp.product_id) AS n
                         FROM collection_products cp
-                        JOIN (SELECT DISTINCT product_id FROM vflag WHERE s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok) ok
+                        JOIN (SELECT DISTINCT product_id FROM vflag WHERE s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok AND g_ok) ok
                           ON ok.product_id = cp.product_id
                         GROUP BY cp.collection_id) n ON n.collection_id = c.id),
-          (SELECT min(eff) FROM vflag WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok),
-          (SELECT max(eff) FROM vflag WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok),
-          (SELECT count(DISTINCT product_id) FROM vflag WHERE in_stock AND coll_ok AND s_ok AND c_ok AND sa_ok AND pr_ok),
-          (SELECT count(DISTINCT product_id) FROM vflag WHERE on_sale AND coll_ok AND s_ok AND c_ok AND st_ok AND pr_ok)"
+          (SELECT min(eff) FROM vflag WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND g_ok),
+          (SELECT max(eff) FROM vflag WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND g_ok),
+          (SELECT count(DISTINCT product_id) FROM vflag WHERE in_stock AND coll_ok AND s_ok AND c_ok AND sa_ok AND pr_ok AND g_ok),
+          (SELECT count(DISTINCT product_id) FROM vflag WHERE on_sale AND coll_ok AND s_ok AND c_ok AND st_ok AND pr_ok AND g_ok),
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('value', g, 'count', n) ORDER BY array_position({GENDER_ORDER}, g)), '[]')
+             FROM (SELECT g, count(DISTINCT product_id) AS n FROM vflag
+                   CROSS JOIN LATERAL unnest(CASE gender WHEN 'unisex' THEN ARRAY['mens', 'womens', 'unisex'] ELSE ARRAY[gender] END) AS g
+                   WHERE gender IS NOT NULL AND coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY g) s)"
     );
     let filter = Filter {
         collections: colls.clone(),
@@ -223,13 +282,14 @@ async fn list_products(
         featured,
         sizes: sizes.clone(),
         colours: colours.clone(),
+        genders: genders.clone(),
         in_stock,
         on_sale,
         price_min_aud: price_min,
         price_max_aud: price_max,
     };
     let page_q = search_ids(&st.db, &filter, order, per, (page - 1) * per);
-    let facet_q = sqlx::query_as::<_, (Value, Value, Value, Option<i64>, Option<i64>, i64, i64)>(&facet_sql)
+    let facet_q = sqlx::query_as::<_, (Value, Value, Value, Option<i64>, Option<i64>, i64, i64, Value)>(&facet_sql)
         .bind(&colls)
         .bind(&term)
         .bind(featured)
@@ -239,6 +299,7 @@ async fn list_products(
         .bind(on_sale)
         .bind(price_min)
         .bind(price_max)
+        .bind(&genders)
         .fetch_one(&st.db);
     let ((ids, total), f) = tokio::try_join!(page_q, async { facet_q.await.map_err(AppError::from) })?;
     let org = approved_org(&st.db, c.as_ref()).await?;
@@ -252,7 +313,13 @@ async fn list_products(
         price_max: f.4.map(|a| Money::new(fx.convert(a, &currency), &currency)),
         in_stock: f.5,
         on_sale: f.6,
+        genders: serde_json::from_value(f.7).unwrap_or_default(),
     };
+    if let Some(t) = &term {
+        if page == 1 && total > 0 {
+            record_search(&st, t);
+        }
+    }
     Ok(Json(ProductList { items, total, page, per_page: per, facets }))
 }
 
@@ -265,6 +332,7 @@ pub struct Filter {
     pub featured: Option<bool>,
     pub sizes: Option<Vec<String>>,
     pub colours: Option<Vec<String>>,
+    pub genders: Option<Vec<String>>,
     pub in_stock: Option<bool>,
     pub on_sale: Option<bool>,
     pub price_min_aud: Option<i64>,
@@ -276,9 +344,9 @@ pub async fn search_ids(db: &sqlx::PgPool, f: &Filter, order: &'static str, limi
     let sql = format!(
         "{LIST_CTE},
         m AS (SELECT product_id, min(eff) AS min_eff FROM vflag
-              WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok GROUP BY product_id)
+              WHERE coll_ok AND s_ok AND c_ok AND st_ok AND sa_ok AND pr_ok AND g_ok GROUP BY product_id)
         SELECT p.id, count(*) OVER () FROM m JOIN products p ON p.id = m.product_id
-        ORDER BY {order} LIMIT $10 OFFSET $11"
+        ORDER BY {order} LIMIT $11 OFFSET $12"
     );
     let rows: Vec<(Uuid, i64)> = sqlx::query_as(&sql)
         .bind(&f.collections)
@@ -290,6 +358,7 @@ pub async fn search_ids(db: &sqlx::PgPool, f: &Filter, order: &'static str, limi
         .bind(f.on_sale.filter(|x| *x))
         .bind(f.price_min_aud)
         .bind(f.price_max_aud)
+        .bind(&f.genders)
         .bind(limit)
         .bind(offset)
         .fetch_all(db)
@@ -346,6 +415,36 @@ async fn recommendations(
     Ok(Json(catalog::summaries(&st.db, &mut pricing, &ids).await?))
 }
 
+/// Home page carousel (PLAN 65): best sellers by units on paid orders in the last 90 days, then
+/// featured/sort order as fill. Active and in stock only. One ranking query.
+async fn popular_products(
+    State(st): State<AppState>,
+    MaybeCustomer(c): MaybeCustomer,
+    Query(q): Query<CurrencyQ>,
+) -> AppResult<Json<Vec<ProductSummary>>> {
+    let currency = money::normalize(q.currency.as_deref());
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "WITH sold AS (SELECT v.product_id, sum(oi.qty) AS units
+                       FROM orders o
+                       JOIN order_items oi ON oi.order_id = o.id
+                       JOIN variants v ON v.id = oi.variant_id
+                       WHERE o.status IN ('paid','invoiced','shipped','delivered','partially_refunded')
+                         AND o.created_at > now() - interval '90 days'
+                       GROUP BY v.product_id)
+         SELECT p.id FROM products p
+         LEFT JOIN sold s ON s.product_id = p.id
+         WHERE p.status = 'active' AND EXISTS (SELECT 1 FROM variants v WHERE v.product_id = p.id AND v.stock > 0)
+         ORDER BY COALESCE(s.units, 0) DESC, p.featured DESC, p.sort, p.id
+         LIMIT 12",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    let ids: Vec<Uuid> = rows.into_iter().map(|r| r.0).collect();
+    let org = approved_org(&st.db, c.as_ref()).await?;
+    let mut pricing = Pricing::load(&st.db, &currency, org).await?;
+    Ok(Json(catalog::summaries(&st.db, &mut pricing, &ids).await?))
+}
+
 async fn get_product(
     State(st): State<AppState>,
     MaybeCustomer(c): MaybeCustomer,
@@ -368,6 +467,22 @@ struct CollectionLite {
 async fn list_collections(State(st): State<AppState>) -> AppResult<Json<Value>> {
     let items: Vec<CollectionLite> =
         sqlx::query_as("SELECT slug, title, hero FROM collections ORDER BY sort, title").fetch_all(&st.db).await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+/// Shop All tile strip (PLAN 62): active tiles in admin order, skipping collections with no active product.
+async fn shop_categories(State(st): State<AppState>) -> AppResult<Json<Value>> {
+    let (items,): (Value,) = sqlx::query_as(
+        "SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'slug', c.slug, 'label', COALESCE(sc.label, c.title), 'image', COALESCE(sc.image, c.hero)
+              ) ORDER BY sc.position), '[]'::jsonb)
+         FROM shop_categories sc JOIN collections c ON c.id = sc.collection_id
+         WHERE sc.active AND EXISTS (
+           SELECT 1 FROM collection_products cp JOIN products p ON p.id = cp.product_id
+           WHERE cp.collection_id = c.id AND p.status = 'active')",
+    )
+    .fetch_one(&st.db)
+    .await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -604,7 +719,11 @@ async fn public_settings(State(st): State<AppState>, Query(q): Query<CurrencyQ>)
     let abn = settings::get(&st.db, "abn").await?.unwrap_or(Value::Null);
     let ship = settings::shipping(&st.db).await?;
     let fx = Fx::load(&st.db).await?;
+    let pause = settings::pause(&st.db).await?;
+    let banners = crate::routes::admin::banners::public(&st.db).await?;
     Ok(Json(json!({
+        "pause": pause,
+        "banners": banners,
         "socials": socials,
         "abn": abn,
         "free_shipping_threshold": Money::new(fx.convert_raw(ship.free_threshold, &currency), &currency),

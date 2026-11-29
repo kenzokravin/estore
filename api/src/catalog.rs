@@ -78,6 +78,8 @@ pub struct Product {
     pub summary: ProductSummary,
     pub description_html: String,
     pub specs: Value,
+    /// mens | womens | unisex | kids (PLAN 63).
+    pub gender: Option<String>,
     pub options: Vec<OptionDef>,
     pub variants: Vec<Variant>,
     pub images: Vec<Image>,
@@ -100,6 +102,7 @@ pub struct ProductRow {
     pub seo_title: Option<String>,
     pub seo_description: Option<String>,
     pub og_image: Option<String>,
+    pub gender: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -125,7 +128,7 @@ struct ImageRow {
     srcset: Option<String>,
 }
 
-const PRODUCT_COLS: &str = "id, slug, title, subtitle, description_html, specs, featured, badges, seo_title, seo_description, og_image";
+const PRODUCT_COLS: &str = "id, slug, title, subtitle, description_html, specs, featured, badges, seo_title, seo_description, og_image, gender";
 const VARIANT_COLS: &str = "id, product_id, sku, options, price, compare_at, stock, gtin, weight_g";
 
 /// Operator contract pricing.
@@ -408,6 +411,7 @@ pub async fn products_full(db: &PgPool, pricing: &mut Pricing, ids: &[Uuid]) -> 
             summary,
             description_html: p.description_html,
             specs: p.specs,
+            gender: p.gender,
             options: options
                 .iter()
                 .filter(|o| o.0 == *id)

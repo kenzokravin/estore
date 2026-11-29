@@ -30,9 +30,10 @@ class CartState {
 			this.error = null;
 		}
 	}
-	add(variant_id: string, qty = 1) {
+	/** `reveal`: open the drawer afterwards (off when already looking at the cart). */
+	add(variant_id: string, qty = 1, reveal = true) {
 		return this.run(() => call<Cart>('POST', '/api/cart/items', { variant_id, qty })).then(() => {
-			this.open = true;
+			if (reveal) this.open = true;
 		});
 	}
 	setQty(id: string, qty: number) {

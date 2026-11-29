@@ -1,9 +1,15 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	let { kicker, title, lede, children }: { kicker?: string; title: string; lede?: string | null; children?: Snippet } = $props();
+	let {
+		kicker,
+		title,
+		lede,
+		wide = false,
+		children
+	}: { kicker?: string; title: string; lede?: string | null; /** match .wrap.wide content below */ wide?: boolean; children?: Snippet } = $props();
 </script>
 
-<header class="ph wrap">
+<header class="ph wrap" class:wide>
 	{#if kicker}<p class="label">{kicker}</p>{/if}
 	<h1>{title}</h1>
 	{#if lede}<p class="lede">{lede}</p>{/if}

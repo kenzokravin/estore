@@ -45,33 +45,35 @@
 	{#if err}<p class="notice err">{err}</p>{/if}
 	{#if msg}<p class="notice ok">{msg}</p>{/if}
 	{#if items.length}
-		<table class="a-table">
-			<tbody>
-				{#each items as m (m.id)}
-					<tr>
-						<td>
-							<strong>{methodName(m)}</strong>{#if m.last4}<span class="mono">{` •••• ${m.last4}`}</span>{/if}<br />
-							<span class="mono label">{methodKind(m)}{#if expiry(m)}{` · Exp ${expiry(m)}`}{/if}{` · Added ${date(m.created_at)}`}</span>
-						</td>
-						<td>
-							{#if m.is_default}<span class="pill on">Default</span>{/if}
-							{#if m.expired}<span class="pill bad">Expired</span>{:else if m.expiring}<span class="pill draft">Expiring</span>{/if}
-							{#if m.mandate_failed_at}<span class="pill bad" title={m.mandate_failure ?? ''}>Debit Failed</span>{/if}
-						</td>
-						<td class="r">
-							{#if canRemove}
-								{#if confirming === m.id}
-									<button class="btn a-btn" disabled={busy} onclick={() => remove(m)}>Confirm Remove</button>
-									<button class="btn ghost a-btn" onclick={() => (confirming = null)}>Keep</button>
-								{:else}
-									<button class="btn ghost a-btn" onclick={() => (confirming = m.id)}>Remove</button>
+		<div class="a-scroll">
+			<table class="a-table">
+				<tbody>
+					{#each items as m (m.id)}
+						<tr>
+							<td>
+								<strong>{methodName(m)}</strong>{#if m.last4}<span class="mono">{` •••• ${m.last4}`}</span>{/if}<br />
+								<span class="mono label">{methodKind(m)}{#if expiry(m)}{` · Exp ${expiry(m)}`}{/if}{` · Added ${date(m.created_at)}`}</span>
+							</td>
+							<td>
+								{#if m.is_default}<span class="pill on">Default</span>{/if}
+								{#if m.expired}<span class="pill bad">Expired</span>{:else if m.expiring}<span class="pill draft">Expiring</span>{/if}
+								{#if m.mandate_failed_at}<span class="pill bad" title={m.mandate_failure ?? ''}>Debit Failed</span>{/if}
+							</td>
+							<td class="r">
+								{#if canRemove}
+									{#if confirming === m.id}
+										<button class="btn a-btn" disabled={busy} onclick={() => remove(m)}>Confirm Remove</button>
+										<button class="btn ghost a-btn" onclick={() => (confirming = null)}>Keep</button>
+									{:else}
+										<button class="btn ghost a-btn" onclick={() => (confirming = m.id)}>Remove</button>
+									{/if}
 								{/if}
-							{/if}
-						</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{:else if !err}
 		<p class="empty">None saved.</p>
 	{/if}

@@ -1,13 +1,26 @@
 <script lang="ts">
 	import type { ProductSummary } from '$lib/types';
 	import Price from './Price.svelte';
+	import Icon from './Icon.svelte';
 
-	let { product, eager = false }: { product: ProductSummary; eager?: boolean } = $props();
+	let {
+		product,
+		eager = false,
+		onquick,
+		quickBusy = false
+	}: { product: ProductSummary; eager?: boolean; onquick?: (p: ProductSummary) => void; quickBusy?: boolean } = $props();
 	const sale = $derived(product.badges.includes('sale') || (!!product.compare_at && product.compare_at.amount > product.price.amount));
 	const isNew = $derived(product.badges.includes('new'));
+	// Same floored % as Price; the tag falls back to "Sale" when there's no compare-at price to compute it from.
+	const pct = $derived(
+		product.compare_at && product.compare_at.amount > product.price.amount
+			? Math.floor(((product.compare_at.amount - product.price.amount) / product.compare_at.amount) * 100)
+			: 0
+	);
 </script>
 
-<a class="card" href="/products/{product.slug}">
+<div class="card">
+<a class="link" href="/products/{product.slug}">
 	<div class="media" class:swap={!!product.hover_image}>
 		{#if product.image}
 			<img
@@ -34,7 +47,7 @@
 			/>
 		{/if}
 		<div class="tags">
-			{#if sale}<span class="tag sale">Sale</span>{/if}
+			{#if sale}<span class="tag sale">{#if pct >= 1}<span aria-label="{pct}% off">−{pct}%</span>{:else}Sale{/if}</span>{/if}
 			{#if isNew}<span class="tag">New</span>{/if}
 		</div>
 	</div>
@@ -43,13 +56,68 @@
 			<h3>{product.title}</h3>
 			{#if product.subtitle}<p class="label">{product.subtitle}</p>{/if}
 		</div>
-		<Price price={product.price} compare={product.compare_at} size="sm" />
+		<Price price={product.price} compare={product.compare_at} size="sm" off={false} />
 	</div>
 </a>
+{#if onquick}
+	<!-- Sibling of the link (a button can't nest in <a>); sits over the image's bottom-right corner. -->
+	<button class="quick" type="button" aria-label="Quick Add {product.title}" aria-busy={quickBusy} disabled={quickBusy} onclick={() => onquick(product)}>
+		<Icon name="bag-plus" size={18} />
+	</button>
+{/if}
+</div>
 
 <style>
 	.card {
+		position: relative;
+		container-type: inline-size; /* lets .quick size off the card width (cqw) */
+	}
+	.link {
 		display: block;
+	}
+	.quick {
+		position: absolute;
+		/* bottom-right of the 4:5 image: card width × 1.25 is the image height */
+		top: calc(100cqw * 1.25 - 52px);
+		right: 10px;
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: var(--white);
+		color: var(--ink);
+		box-shadow: 0 1px 4px rgb(10 10 10 / 0.15);
+		cursor: pointer;
+		transition:
+			opacity var(--dur-fast) var(--ease),
+			background var(--dur-fast) var(--ease),
+			color var(--dur-fast) var(--ease);
+	}
+	.quick:hover {
+		background: var(--ink);
+		color: var(--white);
+	}
+	.quick:disabled {
+		cursor: progress;
+		opacity: 0.6;
+	}
+	.quick:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	/* Mouse: reveal on hover/focus. Touch: always visible. */
+	@media (hover: hover) {
+		.quick {
+			opacity: 0;
+		}
+		.card:hover .quick,
+		.card:focus-within .quick,
+		.quick:disabled {
+			opacity: 1;
+		}
 	}
 	.media {
 		position: relative;

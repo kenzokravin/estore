@@ -5,6 +5,7 @@
 	import Logo from './Logo.svelte';
 	import Icon from './Icon.svelte';
 	import CurrencySwitcher from './CurrencySwitcher.svelte';
+	import SearchOverlay from './SearchOverlay.svelte';
 	import { MENU } from '$lib/nav';
 	import { fade, fly } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -33,7 +34,6 @@
 	let menu = $state(false);
 	let search = $state(false);
 	let q = $state('');
-	let searchInput = $state<HTMLInputElement | null>(null);
 
 	const base = [
 		{ href: '/shop', label: 'Shop', sale: false },
@@ -52,9 +52,12 @@
 		search = false;
 	});
 
-	$effect(() => {
-		if (search) searchInput?.focus();
-	});
+	// Full-page search overlay (SearchOverlay). Focus returns to whichever trigger opened it.
+	let opener: HTMLElement | null = null;
+	function openSearch(e: MouseEvent) {
+		opener = e.currentTarget as HTMLElement;
+		search = true;
+	}
 
 	// Drawer: lock page scroll, Esc closes, focus the close button on open.
 	let closeBtn = $state<HTMLButtonElement | null>(null);
@@ -70,6 +73,7 @@
 			document.removeEventListener('keydown', onKey);
 		};
 	});
+	// Overlays animate in only; closing snaps shut (no out: transition).
 	const dur = $derived(prefersReducedMotion.current ? 0 : 220);
 
 	function submit(e: SubmitEvent) {
@@ -86,7 +90,7 @@
 			<button aria-label="Dismiss announcement" onclick={dismissBanner}><Icon name="close" size={14} /></button>
 		</div>
 	{/if}
-	<div class="bar wrap">
+	<div class="bar wrap wide">
 		<button class="icon menu-btn" aria-label="Open menu" aria-expanded={menu} aria-controls="mobile-menu" onclick={() => (menu = true)}>
 			<Icon name="menu" size={17} />
 		</button>
@@ -100,8 +104,11 @@
 		</nav>
 
 		<div class="tools">
+			<button type="button" class="pill" aria-haspopup="dialog" aria-expanded={search} onclick={openSearch}>
+				<Icon name="search" size={16} /><span>Search for products...</span>
+			</button>
 			<span class="hide-sm"><CurrencySwitcher value={currency} id="cur-hdr" /></span>
-			<button class="icon" aria-label="Search" aria-expanded={search} onclick={() => (search = !search)}><Icon name="search" size={17} /></button>
+			<button class="icon search-btn" aria-label="Search" aria-haspopup="dialog" aria-expanded={search} onclick={openSearch}><Icon name="search" size={17} /></button>
 			<a class="icon hide-sm" href="/account" aria-label="Account"><Icon name="user" size={17} /></a>
 			<button class="icon bag" aria-label="Cart, {cart.count} items" onclick={() => (cart.open = true)}>
 				<Icon name="bag" size={17} />
@@ -110,17 +117,11 @@
 		</div>
 	</div>
 
-	{#if search}
-		<form class="search wrap" role="search" onsubmit={submit}>
-			<label class="visually-hidden" for="site-search">Search products</label>
-			<input id="site-search" bind:this={searchInput} bind:value={q} placeholder="Search Products" autocomplete="off" />
-			<button class="btn" type="submit">Search</button>
-		</form>
-	{/if}
+	<SearchOverlay bind:open={search} onclose={() => opener?.focus()} />
 
 	{#if menu}
-		<button class="scrim" aria-label="Close menu" tabindex="-1" onclick={() => (menu = false)} transition:fade={{ duration: dur }}></button>
-		<div class="drawer" id="mobile-menu" role="dialog" aria-modal="true" aria-label="Menu" transition:fly={{ x: -320, duration: dur, opacity: 1 }}>
+		<button class="scrim" aria-label="Close menu" tabindex="-1" onclick={() => (menu = false)} in:fade={{ duration: dur }}></button>
+		<div class="drawer" id="mobile-menu" role="dialog" aria-modal="true" aria-label="Menu" in:fly={{ x: -320, duration: dur, opacity: 1 }}>
 			<div class="drawer-top">
 				<a class="logo" href="/" aria-label="Southstar home"><Logo /></a>
 				<button class="icon" bind:this={closeBtn} aria-label="Close menu" onclick={() => (menu = false)}><Icon name="close" size={17} /></button>
@@ -162,11 +163,51 @@
 		border-bottom: 1px solid var(--grey-3);
 	}
 	.bar {
+		position: relative;
+		z-index: 1;
+		background: var(--white);
 		height: var(--header-h);
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		/* desktop: logo · nav · spacer · tools (search pill + icons) */
+		grid-template-columns: auto auto minmax(0, 1fr) auto;
 		align-items: center;
-		gap: 16px;
+		gap: 32px;
+	}
+	.pill {
+		width: clamp(212px, 18vw, 260px); /* min fits the full placeholder */
+		margin-right: 16px;
+		border: 0;
+		font: inherit;
+		text-align: left;
+		cursor: text;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 32px;
+		padding: 0 16px;
+		border-radius: 999px;
+		background: var(--grey-1);
+		color: var(--grey-2);
+		transition:
+			background var(--dur-fast) var(--ease),
+			box-shadow var(--dur-fast) var(--ease);
+	}
+	.pill:hover {
+		background: color-mix(in srgb, var(--grey-1), var(--ink) 4%);
+	}
+	.pill:focus-visible {
+		outline: none;
+		box-shadow: 0 0 0 2px var(--accent);
+	}
+	.pill span {
+		font-size: 14px;
+		color: var(--grey-2);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.icon.search-btn {
+		display: none; /* desktop uses the pill; the icon + overlay is for ≤ 900px */
 	}
 	.logo {
 		height: 15px;
@@ -181,6 +222,7 @@
 	}
 	.nav {
 		grid-column: 2;
+		grid-row: 1;
 		display: flex;
 		gap: 26px;
 	}
@@ -221,6 +263,7 @@
 		min-height: 30px;
 		padding: 5px 44px;
 		position: relative;
+		z-index: 1;
 		background: var(--accent);
 		color: var(--white);
 		font-family: var(--font-body);
@@ -250,13 +293,14 @@
 		cursor: pointer;
 	}
 	.tools {
-		grid-column: 3;
+		grid-column: 4;
+		grid-row: 1;
 		justify-self: end;
 		display: flex;
 		align-items: center;
 		gap: 2px;
 	}
-	.tools .hide-sm:first-child {
+	.tools .hide-sm:nth-child(2) {
 		margin-right: 8px;
 	}
 	.icon {
@@ -272,7 +316,7 @@
 	}
 	.badge {
 		position: absolute;
-		top: 5px;
+		top: calc(50% - 11px); /* same offset from the icon at any --header-h */
 		right: 1px;
 		min-width: 14px;
 		height: 14px;
@@ -288,23 +332,6 @@
 	}
 	.menu-btn {
 		display: none;
-	}
-	.search {
-		display: flex;
-		gap: 8px;
-		padding-block: 12px 20px;
-	}
-	.search input {
-		flex: 1;
-		height: 48px;
-		border: 0;
-		border-bottom: var(--rule-ink);
-		font-family: var(--font-head);
-		font-size: 22px;
-		text-transform: uppercase;
-		letter-spacing: -0.01em;
-		background: transparent;
-		outline-offset: 4px;
 	}
 	.scrim {
 		position: fixed;
@@ -418,10 +445,18 @@
 
 	@media (max-width: 900px) {
 		.bar {
+			grid-template-columns: 1fr auto 1fr;
 			gap: 8px;
 		}
-		.nav {
+		.nav,
+		.pill {
 			display: none;
+		}
+		.tools {
+			grid-column: 3;
+		}
+		.icon.search-btn {
+			display: inline-grid;
 		}
 		.menu-btn {
 			display: inline-grid;

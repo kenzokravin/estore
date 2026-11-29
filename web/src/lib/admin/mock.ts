@@ -95,6 +95,24 @@ const MOCK: [RegExp, (m: RegExpMatchArray, q: URLSearchParams) => unknown][] = [
 	[/^\/products\/[^/?]+/, () => product],
 	[/^\/products/, () => ({ items: products, total: products.length })],
 	[
+		/^\/banners/,
+		() => ({
+			items: [
+				{ id: 'b1', message: 'Free shipping on AU orders over $150', link: '/shipping', bg: '#0A0A0A', animate: false, active: true, position: 0 },
+				{ id: 'b2', message: 'SS/26 Offshore drop — now live', link: '/shop', bg: '#FF4F1F', animate: true, active: true, position: 1 }
+			]
+		})
+	],
+	[
+		/^\/shop-categories/,
+		() => ({
+			items: [
+				{ id: 's1', collection_id: 'c3', slug: 'gear', title: 'Gear', label: 'Bags', image: null, hero: { url: '/placeholders/placeholder3.jpg', alt: 'Gear', width: 800, height: 533, srcset: null }, active: true, position: 0, products: 1 },
+				{ id: 's2', collection_id: 'c1', slug: 'fishing', title: 'Fishing', label: null, image: null, hero: null, active: false, position: 1, products: 3 }
+			]
+		})
+	],
+	[
 		/^\/collections/,
 		() => ({
 			items: [

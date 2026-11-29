@@ -2,6 +2,7 @@
 //! login rate-limited, every mutation audited in-transaction.
 
 mod agents;
+pub mod banners;
 mod catalog;
 mod commerce;
 mod content;
@@ -56,6 +57,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/audit", get(audit_list))
         .route("/audit.csv", get(audit_csv))
         .merge(catalog::router())
+        .merge(banners::router())
         .merge(content::router())
         .merge(commerce::router())
         .merge(marketing::router())
@@ -72,6 +74,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(newsletter_stats::router())
         .merge(agents::router())
         .merge(crate::routes::payment_methods::admin_router())
+        .method_not_allowed_fallback(|| async { axum::http::StatusCode::NOT_FOUND })
         .layer(axum::middleware::from_fn_with_state(state, crate::guard::invalidate_on_write))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("x-robots-tag"),

@@ -29,6 +29,7 @@ pub fn router() -> Router<AppState> {
         .route("/products/{id}", get(get_product).put(update_product).delete(delete_product))
         .route("/collections", get(list_collections).post(create_collection))
         .route("/collections/{id}", get(get_collection).put(update_collection).delete(delete_collection))
+        .route("/shop-categories", get(list_shop_categories).put(replace_shop_categories))
         .route("/size-charts", get(list_size_charts).post(create_size_chart))
         .route("/size-charts/{id}", get(get_size_chart).put(update_size_chart).delete(delete_size_chart))
 }
@@ -138,6 +139,9 @@ pub struct ProductIn {
     pub featured: bool,
     #[serde(default)]
     pub badges: Vec<String>,
+    /// mens | womens | unisex | kids, or null (PLAN 63).
+    #[serde(default)]
+    pub gender: Option<String>,
     pub seo_title: Option<String>,
     pub seo_description: Option<String>,
     pub og_image: Option<String>,
@@ -208,6 +212,9 @@ fn validate(p: &mut ProductIn) -> AppResult<()> {
     }
     if !p.specs.is_array() {
         return Err(AppError::bad("invalid_specs", "Specs must be a list of {key, value}"));
+    }
+    if !p.images.iter().all(image_ok) {
+        return Err(AppError::bad("invalid_image", "Upload the image again"));
     }
     if p.images.iter().any(|i| i.alt.trim().is_empty()) {
         return Err(AppError::bad("alt_required", "Every image needs alt text"));
@@ -574,15 +581,15 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
     };
     let (pid,): (Uuid,) = sqlx::query_as(
         "INSERT INTO products (id, slug, title, subtitle, description_json, description_html, specs, status, featured, badges,
-            seo_title, seo_description, og_image, sort, size_chart_id, size_chart)
-         VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+            seo_title, seo_description, og_image, sort, size_chart_id, size_chart, gender)
+         VALUES (COALESCE($1, gen_random_uuid()), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, subtitle = EXCLUDED.subtitle,
             description_json = CASE WHEN EXCLUDED.description_json IS NULL AND EXCLUDED.description_html = products.description_html
                 THEN products.description_json ELSE EXCLUDED.description_json END,
             description_html = EXCLUDED.description_html, specs = EXCLUDED.specs,
             status = EXCLUDED.status, featured = EXCLUDED.featured, badges = EXCLUDED.badges, seo_title = EXCLUDED.seo_title,
             seo_description = EXCLUDED.seo_description, og_image = EXCLUDED.og_image, sort = EXCLUDED.sort,
-            size_chart_id = EXCLUDED.size_chart_id, size_chart = EXCLUDED.size_chart, updated_at = now()
+            size_chart_id = EXCLUDED.size_chart_id, size_chart = EXCLUDED.size_chart, gender = EXCLUDED.gender, updated_at = now()
          RETURNING id",
     )
     .bind(id)
@@ -601,6 +608,7 @@ async fn upsert_product(st: &AppState, a: &AdminUser, id: Option<Uuid>, mut p: P
     .bind(p.sort)
     .bind(p.size_chart_id)
     .bind(&p.size_chart)
+    .bind(&p.gender)
     .fetch_one(&mut *tx)
     .await?;
     // Pinned related products: keep order, drop self and unknown ids.
@@ -720,6 +728,12 @@ async fn upsert_collection(st: &AppState, a: &AdminUser, id: Option<Uuid>, c: Co
     if slug.is_empty() {
         return Err(AppError::bad("invalid_collection", "Title is required"));
     }
+    if let Some(h) = c.hero.as_ref().filter(|h| !h.is_null()) {
+        let ok = serde_json::from_value::<Image>(h.clone()).is_ok_and(|i| image_ok(&i));
+        if !ok {
+            return Err(AppError::bad("invalid_image", "Upload the hero image again"));
+        }
+    }
     if c.google_category.is_some_and(|g| !(1..=9_999_999).contains(&g)) {
         return Err(AppError::bad("invalid_google_category", "Google category must be a taxonomy id like 212"));
     }
@@ -782,6 +796,134 @@ async fn delete_collection(State(st): State<AppState>, a: AdminUser, Path(id): P
     audit::record(&mut tx, &a.ctx(), "collection.delete", "collection", Some(id.to_string()), Some(before), None).await?;
     tx.commit().await?;
     Ok(ok())
+}
+
+// ── shop categories (Shop All tile strip, PLAN 62) ─────────────
+
+const MAX_SHOP_CATEGORIES: usize = 24;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShopCategoriesIn {
+    items: Vec<ShopCategoryIn>,
+}
+
+/// Order of `items` is the display order. Display-only fields from the list response are ignored.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShopCategoryIn {
+    collection_id: Uuid,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    image: Option<Image>,
+    #[serde(default = "yes")]
+    active: bool,
+    #[serde(default, rename = "id")]
+    _id: Option<IgnoredAny>,
+    #[serde(default, rename = "slug")]
+    _slug: Option<IgnoredAny>,
+    #[serde(default, rename = "title")]
+    _title: Option<IgnoredAny>,
+    #[serde(default, rename = "hero")]
+    _hero: Option<IgnoredAny>,
+    #[serde(default, rename = "products")]
+    _products: Option<IgnoredAny>,
+    #[serde(default, rename = "position")]
+    _position: Option<IgnoredAny>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Uploaded media (`/…` or https). Rejects `javascript:`/`data:` and the like before they reach an `<img src>`.
+pub fn image_ok(i: &Image) -> bool {
+    let u = i.url.trim();
+    (u.starts_with('/') && !u.starts_with("//") || u.starts_with("https://"))
+        && u.len() <= 1000
+        && i.alt.len() <= 300
+        && (1..=20_000).contains(&i.width)
+        && (1..=20_000).contains(&i.height)
+}
+
+async fn load_shop_categories(conn: &mut PgConnection) -> AppResult<Value> {
+    let (items,): (Value,) = sqlx::query_as(
+        "SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'id', sc.id, 'collection_id', sc.collection_id, 'label', sc.label, 'image', sc.image,
+                'active', sc.active, 'position', sc.position,
+                'slug', c.slug, 'title', c.title, 'hero', c.hero,
+                'products', (SELECT count(*) FROM collection_products cp WHERE cp.collection_id = c.id)
+              ) ORDER BY sc.position), '[]'::jsonb)
+         FROM shop_categories sc JOIN collections c ON c.id = sc.collection_id",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(json!({ "items": items }))
+}
+
+async fn list_shop_categories(State(st): State<AppState>, a: AdminUser) -> AppResult<Json<Value>> {
+    a.require_admin()?;
+    let mut conn = st.db.acquire().await?;
+    Ok(Json(load_shop_categories(&mut conn).await?))
+}
+
+/// Replaces the whole strip in one transaction (order = array order), audited `shop_categories.update`.
+async fn replace_shop_categories(
+    State(st): State<AppState>,
+    a: AdminUser,
+    Json(body): Json<ShopCategoriesIn>,
+) -> AppResult<Json<Value>> {
+    a.require_admin()?;
+    if body.items.len() > MAX_SHOP_CATEGORIES {
+        return Err(AppError::bad("too_many_categories", "Up to 24 categories"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for it in &body.items {
+        if !seen.insert(it.collection_id) {
+            return Err(AppError::bad("duplicate_category", "Each collection can appear once"));
+        }
+        if it.label.as_deref().is_some_and(|l| l.trim().chars().count() > 40) {
+            return Err(AppError::bad("invalid_label", "Labels are up to 40 characters"));
+        }
+        if it.image.as_ref().is_some_and(|i| !image_ok(i)) {
+            return Err(AppError::bad("invalid_image", "Upload the image again"));
+        }
+    }
+    let ids: Vec<Uuid> = body.items.iter().map(|i| i.collection_id).collect();
+    let mut tx = st.db.begin().await?;
+    let (known,): (i64,) = sqlx::query_as("SELECT count(*) FROM collections WHERE id = ANY($1)")
+        .bind(&ids)
+        .fetch_one(&mut *tx)
+        .await?;
+    if known as usize != ids.len() {
+        return Err(AppError::bad("unknown_collection", "A selected collection no longer exists"));
+    }
+    let before = load_shop_categories(&mut tx).await?;
+    sqlx::query("DELETE FROM shop_categories").execute(&mut *tx).await?;
+    let labels: Vec<Option<String>> = body
+        .items
+        .iter()
+        .map(|i| i.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from))
+        .collect();
+    let images: Vec<Option<Value>> =
+        body.items.iter().map(|i| i.image.as_ref().map(|im| json!(im))).collect();
+    let active: Vec<bool> = body.items.iter().map(|i| i.active).collect();
+    // One statement for the whole list (no per-row round trips).
+    sqlx::query(
+        "INSERT INTO shop_categories (collection_id, label, image, active, position)
+         SELECT c, l, i, a, (n - 1)::int FROM unnest($1::uuid[], $2::text[], $3::jsonb[], $4::bool[]) WITH ORDINALITY AS t(c, l, i, a, n)",
+    )
+    .bind(&ids)
+    .bind(&labels)
+    .bind(&images)
+    .bind(&active)
+    .execute(&mut *tx)
+    .await?;
+    let after = load_shop_categories(&mut tx).await?;
+    audit::record(&mut tx, &a.ctx(), "shop_categories.update", "shop_categories", None, Some(before), Some(after.clone())).await?;
+    tx.commit().await?;
+    Ok(Json(after))
 }
 
 // ── size charts ────────────────────────────────────────────────

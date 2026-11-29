@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { date } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
@@ -55,17 +56,19 @@
 		<div><span class="code mono">1B</span><span>GST on purchases<Info term="b1" /></span><strong class="mono">{aud(g.b1_aud)}</strong></div>
 		<div class="net"><span class="code mono">NET</span><span>{g.net_payable_aud >= 0 ? 'Payable to ATO' : 'Refund from ATO'}<Info term="bas_net" /></span><strong class="mono">{aud(Math.abs(g.net_payable_aud))}</strong></div>
 	</div>
-	<p class="fn">BAS<Info term="bas" /> period {g.from} → {g.to}. Figures from the ledger; check with your accountant before lodging.</p>
+	<p class="fn">BAS<Info term="bas" /> period {date(g.from)} → {date(g.to)}. Figures from the ledger; check with your accountant before lodging.</p>
 	<section class="a-card">
 		<h2>Lines</h2>
-		<table class="a-table">
-			<thead><tr><th>Date</th><th>Type</th><th>Ref</th><th class="r">Amount</th><th class="r">GST<Info term="gst" /></th></tr></thead>
-			<tbody>
-				{#each g.lines as l, i (i)}
-					<tr><td class="mono">{l.date}</td><td><span class="pill">{l.type}</span></td><td class="mono">{l.ref}</td><td class="r mono">{aud(l.amount_aud)}</td><td class="r mono">{aud(l.gst_aud)}</td></tr>
-				{/each}
-			</tbody>
-		</table>
+		<div class="a-scroll">
+			<table class="a-table">
+				<thead><tr><th>Date</th><th>Type</th><th>Ref</th><th class="r">Amount</th><th class="r">GST<Info term="gst" /></th></tr></thead>
+				<tbody>
+					{#each g.lines as l, i (i)}
+						<tr><td class="mono">{date(l.date)}</td><td><span class="pill">{l.type}</span></td><td class="mono">{l.ref}</td><td class="r mono">{aud(l.amount_aud)}</td><td class="r mono">{aud(l.gst_aud)}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	</section>
 {/if}
 

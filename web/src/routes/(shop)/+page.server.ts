@@ -2,6 +2,5 @@ import { api } from '$lib/server/api';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
-	const posts = await api(event).posts();
-	return { latest: posts.items[0] ?? null };
+	return { popular: await api(event).popular() };
 };

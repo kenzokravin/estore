@@ -95,6 +95,7 @@ pub struct Limits {
     pub agent_link_session: RateLimiter, // tier 1 checkout links per MCP session
     pub agent_platform: RateLimiter, // tier 2, per platform (ceiling from agent_platforms)
     pub lockout_notice: RateLimiter, // S5: at most one lockout email per account per hour
+    pub visit: RateLimiter, // /api/visit beacon (writes a row)
 }
 
 impl Default for Limits {
@@ -112,6 +113,7 @@ impl Default for Limits {
             agent_link_session: RateLimiter::new(5, 600),
             agent_platform: RateLimiter::new(120, 60),
             lockout_notice: RateLimiter::new(1, 3600),
+            visit: RateLimiter::new(30, 60),
         }
     }
 }

@@ -389,8 +389,10 @@ async fn insert_images(tx: &mut sqlx::PgConnection, pid: Uuid, imgs: &[Img]) -> 
 /// Product + options + variants + images + collection memberships (charts/collections by name/slug).
 async fn insert_product(tx: &mut sqlx::PgConnection, pi: usize, p: &SeedProduct) -> anyhow::Result<Uuid> {
     let (pid,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO products (slug, title, subtitle, description_html, specs, status, featured, badges, sort, size_chart_id)
-         VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,(SELECT id FROM size_charts WHERE lower(name) = lower($9))) RETURNING id",
+        "INSERT INTO products (slug, title, subtitle, description_html, specs, status, featured, badges, sort, size_chart_id, gender)
+         VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,(SELECT id FROM size_charts WHERE lower(name) = lower($9)),
+                 CASE $1 WHEN 'tidewater-polo' THEN 'mens' WHEN 'breakwater-boardshorts' THEN 'mens'
+                         WHEN 'harbour-stripe-shirt' THEN 'womens' ELSE 'unisex' END) RETURNING id",
     )
     .bind(p.slug)
     .bind(p.title)

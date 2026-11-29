@@ -13,11 +13,11 @@
 
 <Seo title="Sale" description="Southstar sale — technical coastal apparel and gear, reduced for a limited time." canonical="/sale" noindex={!data.active.live} />
 
-<PageHead kicker="Limited Time" title="Sale" lede={data.active.live ? (data.active.banner_text ?? null) : 'No sale is running right now.'}>
+<PageHead wide kicker="Limited Time" title="Sale" lede={data.active.live ? (data.active.banner_text ?? null) : 'No sale is running right now.'}>
 	{#if ends}<p class="ends label">Ends {ends} AEST</p>{/if}
 </PageHead>
 
-<div class="wrap">
+<div class="wrap wide">
 	<div class="bar"><span class="label">{data.list.total} Products Reduced</span></div>
 	{#if data.list.items.length}
 		<ProductGrid products={data.list.items} />

@@ -61,3 +61,27 @@ tr.thin td { background: #fdf6ea; }
 .pill.ended { color: var(--grey-2); }
 /* Fill the full content width on desktop. Beats per-page `.wide { max-width: 1440px }` (scoped 0,2,0). */
 html .a-page.wide { max-width: none; }
+/* Phone: stack the card grid (the 280px sidebar column otherwise crushes the main column) and use the 16px site gutter. */
+@media (max-width: 720px) {
+	.a-page { padding: 20px 16px 48px; }
+	.a-head h1 { font-size: 26px; }
+	.a-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Responsive (2026-11-29): wide tables scroll inside their own box instead of widening the page
+   (grid/card children default to min-width:auto, so one wide table used to push the whole page off-screen). */
+.a-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-x: contain; }
+.a-page, .a-grid > *, .a-stack > *, .a-card > *, .a-row > *, .two > * { min-width: 0; }
+.a-card { min-width: 0; }
+.kpis .k { overflow-wrap: anywhere; }
+/* Amounts, codes and dates stay on one line ("−$139.85", "EXP-203"); the table scrolls instead. */
+.a-table td.r, .a-table td.mono, .a-table th.r { white-space: nowrap; }
+@media (max-width: 720px) {
+	.kpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+	.kpis > div { padding: 12px; }
+	.kpis .k { font-size: 20px; }
+	.a-table { font-size: 13px; }
+	.a-table th, .a-table td { padding: 10px 10px 10px 0; }
+	.a-head h1 { overflow-wrap: anywhere; }
+	.a-banner { padding: 10px 16px; }
+}

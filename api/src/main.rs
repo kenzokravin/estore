@@ -68,7 +68,16 @@ async fn main() -> anyhow::Result<()> {
         })
         .connect(&cfg.database_url)
         .await?;
-    sqlx::migrate!("./migrations").run(&db).await?;
+    // Least privilege (SECURITY S19): with MIGRATE_DATABASE_URL set, schema changes run as the owner
+    // role and the app's own login (DATABASE_URL) only needs DML — see docs/db-roles.sql.
+    match std::env::var("MIGRATE_DATABASE_URL").ok().filter(|u| !u.is_empty()) {
+        Some(url) => {
+            let owner = PgPoolOptions::new().max_connections(1).connect(&url).await?;
+            sqlx::migrate!("./migrations").run(&owner).await?;
+            owner.close().await;
+        }
+        None => sqlx::migrate!("./migrations").run(&db).await?,
+    }
     seed::defaults(&db).await?;
 
     let args: Vec<String> = std::env::args().skip(1).collect();

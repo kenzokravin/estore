@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import type { ProductList } from '$lib/types';
-	import { SORTS, activeCount, clearAll, toggleIn, withParam, type Filters } from '$lib/filters';
+	import { GENDER_LABEL, SORTS, activeCount, clearAll, toggleIn, withParam, type Filters } from '$lib/filters';
 	import { swatch, isLight } from '$lib/colours';
 	import ProductGrid from './ProductGrid.svelte';
 	import Icon from './Icon.svelte';
@@ -22,6 +22,20 @@
 	const minor = $derived(currency === 'JPY' || currency === 'KRW' ? 1 : 100);
 	const symbol = $derived(f?.price_min?.formatted.replace(/[\d.,\s]/g, '') ?? '$');
 
+	// Price slider bounds come from the price facet, which ignores the price filter itself (disjunctive),
+	// so the track doesn't shrink as you narrow it. Whole currency units, like the URL params.
+	const lo = $derived(f?.price_min ? Math.floor(f.price_min.amount / minor) : 0);
+	const hi = $derived(f?.price_max ? Math.ceil(f.price_max.amount / minor) : 0);
+	// Handles start at the URL's bounds, else the track ends. Writable $derived (not an effect) so SSR
+	// renders the right positions, and it resets on navigation while drags override it in between.
+	let pmin = $derived(Math.min(Math.max(filters.price_min ?? lo, lo), hi));
+	let pmax = $derived(Math.max(Math.min(filters.price_max ?? hi, hi), Math.min(Math.max(filters.price_min ?? lo, lo), hi)));
+	const pos = (v: number) => (hi > lo ? ((v - lo) / (hi - lo)) * 100 : 0);
+	/** Gradient stop at a thumb's centre: thumbs (16px) travel from 8px to width − 8px. */
+	const stop = (v: number) => `calc(8px + (100% - 16px) * ${pos(v) / 100})`;
+	const fmt = (v: number) => symbol + v.toLocaleString('en-AU');
+	const dirty = $derived(pmin !== Math.max(filters.price_min ?? lo, lo) || pmax !== Math.min(filters.price_max ?? hi, hi));
+
 	/** Hidden inputs that carry every other param through a GET form. */
 	const carry = (skip: string[]) => [...url.searchParams].filter(([k]) => ![...skip, 'page'].includes(k));
 
@@ -32,6 +46,7 @@
 			for (const c of filters.collection)
 				out.push({ label: f?.collections.find((x) => x.slug === c)?.title ?? c, href: toggleIn(url, 'collection', filters.collection, c) });
 		for (const s of filters.size) out.push({ label: `Size ${s}`, href: toggleIn(url, 'size', filters.size, s) });
+		for (const g of filters.gender) out.push({ label: GENDER_LABEL[g] ?? g, href: toggleIn(url, 'gender', filters.gender, g) });
 		for (const c of filters.colour) out.push({ label: c, href: toggleIn(url, 'colour', filters.colour, c) });
 		if (filters.price_min || filters.price_max) {
 			const u = new URL(url);
@@ -117,8 +132,24 @@
 
 			<div class="groups">
 				{#if f}
-					{#if !hideCollections && f.collections.length}
+					{#if f.genders?.length || filters.gender.length}
 						<details open>
+							<summary class="label">Gender</summary>
+							<ul class="checks">
+								{#each f.genders ?? [] as g (g.value)}
+									{@const on = filters.gender.includes(g.value)}
+									<li>
+										<a href={toggleIn(url, 'gender', filters.gender, g.value)} class:on aria-label="{GENDER_LABEL[g.value] ?? g.value}, {g.count} products{on ? ', selected' : ''}">
+											<span class="box" aria-hidden="true"></span><span class="t">{GENDER_LABEL[g.value] ?? g.value}</span><span class="c">{g.count}</span>
+										</a>
+									</li>
+								{/each}
+							</ul>
+						</details>
+					{/if}
+
+					{#if !hideCollections && f.collections.length}
+						<details open={filters.collection.length > 0}>
 							<summary class="label">Collection</summary>
 							<ul class="checks">
 								{#each f.collections as c (c.slug)}
@@ -159,7 +190,7 @@
 					{/if}
 
 					{#if f.colours.length || filters.colour.length}
-						<details open>
+						<details open={filters.colour.length > 0}>
 							<summary class="label">Colour</summary>
 							<ul class="checks">
 								{#each f.colours as c (c.value)}
@@ -179,34 +210,42 @@
 						<summary class="label">Price</summary>
 						<form class="price" method="GET" action={url.pathname}>
 							{#each carry(['price_min', 'price_max']) as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
-							<label>
-								<span class="visually-hidden">Minimum price ({currency})</span>
-								<span class="sym" aria-hidden="true">{symbol}</span>
-								<input
-									name="price_min"
-									type="number"
-									min="0"
-									step="1"
-									inputmode="numeric"
-									value={filters.price_min ?? ''}
-									placeholder={f.price_min ? String(Math.floor(f.price_min.amount / minor)) : 'Min'}
-								/>
-							</label>
-							<span class="to" aria-hidden="true">–</span>
-							<label>
-								<span class="visually-hidden">Maximum price ({currency})</span>
-								<span class="sym" aria-hidden="true">{symbol}</span>
-								<input
-									name="price_max"
-									type="number"
-									min="0"
-									step="1"
-									inputmode="numeric"
-									value={filters.price_max ?? ''}
-									placeholder={f.price_max ? String(Math.ceil(f.price_max.amount / minor)) : 'Max'}
-								/>
-							</label>
-							<button class="btn ghost go">Apply</button>
+							{#if hi > lo}
+								<p class="pr-vals" aria-hidden="true"><span>{fmt(pmin)}</span><span>{fmt(pmax)}</span></p>
+								<div class="range" style:--a={stop(pmin)} style:--b={stop(pmax)}>
+									<span class="track" aria-hidden="true"></span>
+									<!-- Two stacked range inputs; only the thumbs take pointer events. A bound left at the
+									     track's end isn't sent, so it means "Any" rather than today's min/max. -->
+									<input
+										type="range"
+										class="lo"
+										class:top={pos(pmin) > 50}
+										name={pmin > lo ? 'price_min' : undefined}
+										min={lo}
+										max={hi}
+										step="1"
+										bind:value={pmin}
+										oninput={() => (pmin = Math.min(pmin, pmax))}
+										aria-label="Minimum price ({currency})"
+										aria-valuetext={fmt(pmin)}
+									/>
+									<input
+										type="range"
+										class="hi"
+										name={pmax < hi ? 'price_max' : undefined}
+										min={lo}
+										max={hi}
+										step="1"
+										bind:value={pmax}
+										oninput={() => (pmax = Math.max(pmax, pmin))}
+										aria-label="Maximum price ({currency})"
+										aria-valuetext={fmt(pmax)}
+									/>
+								</div>
+								<button class="btn ghost go" disabled={!dirty}>Apply</button>
+							{:else}
+								<p class="label">{f.price_min ? fmt(lo) : 'No prices'}</p>
+							{/if}
 						</form>
 					</details>
 
@@ -497,53 +536,80 @@
 	}
 	.price {
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
-		align-items: center;
-		gap: 6px;
+		gap: 10px;
 	}
-	.price label {
+	.pr-vals {
 		display: flex;
-		align-items: center;
-		gap: 4px;
-		height: 36px;
-		padding: 0 8px;
-		border: var(--rule);
-		min-width: 0;
-		transition: border-color var(--dur-fast) var(--ease);
-	}
-	.price label:focus-within {
-		border-color: var(--ink);
-	}
-	.price .sym {
-		flex: none;
-		font-size: 12px;
-		color: var(--grey-2);
-	}
-	.price input {
-		flex: 1;
-		min-width: 0;
-		width: 100%;
-		height: 34px;
-		border: 0;
-		outline: none;
-		padding: 0;
+		justify-content: space-between;
+		margin: 0;
 		font-size: 13px;
 		font-variant-numeric: tabular-nums;
-		-moz-appearance: textfield;
-		appearance: textfield;
 	}
-	.price input::-webkit-inner-spin-button,
-	.price input::-webkit-outer-spin-button {
-		-webkit-appearance: none;
+	.range {
+		position: relative;
+		height: 24px;
+	}
+	.track {
+		position: absolute;
+		inset: 50% 0 auto;
+		height: 2px;
+		translate: 0 -50%;
+		background: linear-gradient(to right, var(--grey-3) var(--a), var(--ink) var(--a) var(--b), var(--grey-3) var(--b));
+	}
+	.range input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
 		margin: 0;
+		background: none;
+		pointer-events: none;
+		-webkit-appearance: none;
+		appearance: none;
 	}
-	.price .to {
-		color: var(--grey-2);
+	.range input.top {
+		z-index: 1; /* min thumb on top when it's pushed right, so it can be dragged back off a stacked max thumb */
+	}
+	.range input::-webkit-slider-runnable-track {
+		background: none;
+		height: 100%;
+	}
+	.range input::-moz-range-track {
+		background: none;
+	}
+	.range input::-webkit-slider-thumb {
+		-webkit-appearance: none;
+		pointer-events: auto;
+		box-sizing: border-box;
+		width: 16px;
+		height: 16px;
+		margin-top: 4px;
+		border: 2px solid var(--ink);
+		background: var(--white);
+		cursor: grab;
+	}
+	.range input::-moz-range-thumb {
+		pointer-events: auto;
+		width: 12px;
+		height: 12px;
+		border: 2px solid var(--ink);
+		border-radius: 0;
+		background: var(--white);
+		cursor: grab;
+	}
+	.range input:focus-visible::-webkit-slider-thumb {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.range input:focus-visible::-moz-range-thumb {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.range input:focus {
+		outline: none;
 	}
 	.price .go {
-		grid-column: 1 / -1;
 		height: 36px;
-		margin-top: 4px;
 	}
 	.scrim {
 		display: none;

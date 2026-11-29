@@ -3,6 +3,7 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import PageHead from '$lib/components/PageHead.svelte';
 	import Catalog from '$lib/components/Catalog.svelte';
+	import CategoryStrip from '$lib/components/CategoryStrip.svelte';
 	import { activeCount } from '$lib/filters';
 
 	let { data } = $props();
@@ -18,8 +19,12 @@
 	noindex={filtered}
 />
 
-<PageHead kicker="Shop" title={q ? `“${q}”` : 'Shop All'} lede={q ? `${data.list.total} results` : null} />
+<PageHead wide kicker="Shop" title={q ? `“${q}”` : 'Shop All'} lede={q ? `${data.list.total} results` : null} />
 
-<div class="wrap">
+{#if !q && data.categories.length}
+	<CategoryStrip categories={data.categories} active={data.filters.collection} />
+{/if}
+
+<div class="wrap wide">
 	<Catalog list={data.list} filters={data.filters} currency={data.currency} />
 </div>

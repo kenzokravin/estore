@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { date } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { adm, qs, upload } from '../api';
 	import { load } from '../mock';
@@ -109,27 +110,29 @@
 	</form>
 {/if}
 
-<table class="a-table">
-	<thead><tr><th>Date</th><th>Supplier</th><th>Category</th><th>Description</th><th>Channel<Info term="expense_channel" /></th><th class="r">Amount</th><th class="r">GST<Info term="gst_claimable" /></th><th></th></tr></thead>
-	<tbody>
-		{#each items as x (x.id)}
-			<tr>
-				<td class="mono">{x.date}</td>
-				<td>{x.supplier}</td>
-				<td><span class="pill">{x.category}</span></td>
-				<td>{x.description}{#if x.recurring}<span class="label"> · monthly</span>{/if}{#if x.receipt_url}<a class="label" href={x.receipt_url} target="_blank" rel="noopener"> · receipt</a>{/if}</td>
-				<td>{x.channel ?? '—'}</td>
-				<td class="r mono">{aud(x.amount_aud)}</td>
-				<td class="r mono">{x.gst_claimable ? aud(x.gst_aud) : 'n/a'}</td>
-				<td class="r">
-					{#if writable}<button class="btn ghost a-btn" onclick={() => (edit = { ...x })}>Edit</button> <button class="btn ghost a-btn" onclick={() => del(x)}>Delete</button>{/if}
-				</td>
-			</tr>
-		{:else}
-			<tr><td colspan="8" class="a-empty">No expenses in this period.</td></tr>
-		{/each}
-	</tbody>
-</table>
+<div class="a-scroll">
+	<table class="a-table">
+		<thead><tr><th>Date</th><th>Supplier</th><th>Category</th><th>Description</th><th>Channel<Info term="expense_channel" /></th><th class="r">Amount</th><th class="r">GST<Info term="gst_claimable" /></th><th></th></tr></thead>
+		<tbody>
+			{#each items as x (x.id)}
+				<tr>
+					<td class="mono">{date(x.date)}</td>
+					<td>{x.supplier}</td>
+					<td><span class="pill">{x.category}</span></td>
+					<td>{x.description}{#if x.recurring}<span class="label"> · monthly</span>{/if}{#if x.receipt_url}<a class="label" href={x.receipt_url} target="_blank" rel="noopener"> · receipt</a>{/if}</td>
+					<td>{x.channel ?? '—'}</td>
+					<td class="r mono">{aud(x.amount_aud)}</td>
+					<td class="r mono">{x.gst_claimable ? aud(x.gst_aud) : 'n/a'}</td>
+					<td class="r">
+						{#if writable}<button class="btn ghost a-btn" onclick={() => (edit = { ...x })}>Edit</button> <button class="btn ghost a-btn" onclick={() => del(x)}>Delete</button>{/if}
+					</td>
+				</tr>
+			{:else}
+				<tr><td colspan="8" class="a-empty">No expenses in this period.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <style>
 	.sum {

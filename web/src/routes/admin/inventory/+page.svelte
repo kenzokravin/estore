@@ -45,23 +45,25 @@
 	{:else if tab === 'dead'}<DeadStock demo={data.demo} />
 	{:else if tab === 'suppliers'}<Suppliers demo={data.demo} writable={poWritable} />
 	{:else if tab === 'po'}
-		<table class="a-table">
-			<thead><tr><th>PO<Info term="po" /></th><th>Supplier</th><th>Status</th><th>Ordered</th><th>Expected</th><th class="r">Total</th></tr></thead>
-			<tbody>
-				{#each pos as p (p.id)}
-					<tr class="click" onclick={() => goto(`/admin/inventory/po/${p.id}`)}>
-						<td class="mono"><a href="/admin/inventory/po/{p.id}">{p.number}</a></td>
-						<td>{p.supplier_name}</td>
-						<td><span class="pill {p.status === 'received' ? 'on' : p.status === 'draft' ? 'draft' : ''}">{p.status}</span></td>
-						<td class="mono">{date(p.ordered_at)}</td>
-						<td class="mono">{date(p.expected_at)}</td>
-						<td class="r mono">{formatMoney(p.total, p.currency)} {p.currency}</td>
-					</tr>
-				{:else}
-					<tr><td colspan="6" class="a-empty">No purchase orders.</td></tr>
-				{/each}
-			</tbody>
-		</table>
+		<div class="a-scroll">
+			<table class="a-table">
+				<thead><tr><th>PO<Info term="po" /></th><th>Supplier</th><th>Status</th><th>Ordered</th><th>Expected</th><th class="r">Total</th></tr></thead>
+				<tbody>
+					{#each pos as p (p.id)}
+						<tr class="click" onclick={() => goto(`/admin/inventory/po/${p.id}`)}>
+							<td class="mono"><a href="/admin/inventory/po/{p.id}">{p.number}</a></td>
+							<td>{p.supplier_name}</td>
+							<td><span class="pill {p.status === 'received' ? 'on' : p.status === 'draft' ? 'draft' : ''}">{p.status}</span></td>
+							<td class="mono">{date(p.ordered_at)}</td>
+							<td class="mono">{date(p.expected_at)}</td>
+							<td class="r mono">{formatMoney(p.total, p.currency)} {p.currency}</td>
+						</tr>
+					{:else}
+						<tr><td colspan="6" class="a-empty">No purchase orders.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{/if}
 </div>
 

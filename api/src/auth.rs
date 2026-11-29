@@ -117,14 +117,35 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientInfo {
     }
 }
 
+/// Loopback / RFC 1918 / link-local / IPv6 unique-local: Caddy and the web container on the compose
+/// network (or localhost in dev). Only these peers may tell us the client's IP.
+fn trusted_proxy(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
+        IpAddr::V6(v) => {
+            v.is_loopback()
+                || (v.segments()[0] & 0xfe00) == 0xfc00
+                || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback() || m.is_private())
+        }
+    }
+}
+
+/// Client IP + user agent. `X-Forwarded-For` (first hop, set by Caddy or by the web server for SSR
+/// calls) is believed only when the TCP peer is a trusted proxy; otherwise a direct caller could
+/// spoof it to dodge per-IP rate limits (S6). No peer info (unit tests) → header as before.
 pub fn client_info(parts: &Parts) -> ClientInfo {
+    let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
     let fwd = parts
         .headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .and_then(|v| v.trim().parse::<IpAddr>().ok());
-    let ip = fwd.or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()));
+    let ip = match peer {
+        Some(p) if trusted_proxy(p) => fwd.or(Some(p)),
+        Some(p) => Some(p),
+        None => fwd,
+    };
     let user_agent = parts
         .headers
         .get(header::USER_AGENT)

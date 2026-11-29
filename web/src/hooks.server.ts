@@ -27,7 +27,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 	event.locals.currency = currency;
 
-	const res = await resolve(event);
+	let res = await resolve(event);
+	// Store paused (PLAN 66): the holding page is a temporary 503 so search engines keep the shop indexed.
+	if (event.locals.paused && res.status === 200) {
+		res = new Response(res.body, { status: 503, statusText: 'Service Unavailable', headers: res.headers });
+		res.headers.set('Retry-After', '3600');
+	}
 	const h = res.headers;
 
 	h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self "https://js.stripe.com"), usb=(), interest-cohort=()');

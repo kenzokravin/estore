@@ -4,6 +4,10 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
 	const filters = parseFilters(event.url);
-	const list = await api(event).products({ ...toApiQuery(filters, event.locals.currency), per_page: '24' });
-	return { list, filters, currency: event.locals.currency };
+	const a = api(event);
+	const [list, categories] = await Promise.all([
+		a.products({ ...toApiQuery(filters, event.locals.currency), per_page: '24' }),
+		a.shopCategories()
+	]);
+	return { list, categories, filters, currency: event.locals.currency };
 };

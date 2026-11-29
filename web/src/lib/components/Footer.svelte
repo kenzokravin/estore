@@ -43,10 +43,10 @@
 	] as const;
 
 	const socials = $derived([
-		{ name: 'instagram', label: 'Instagram', href: settings.socials.instagram },
-		{ name: 'youtube', label: 'YouTube', href: settings.socials.youtube },
-		{ name: 'facebook', label: 'Facebook', href: settings.socials.facebook },
-		{ name: 'tiktok', label: 'TikTok', href: settings.socials.tiktok }
+		{ name: 'instagram', label: 'Instagram', href: settings.socials.instagram ?? '#' },
+		{ name: 'youtube', label: 'YouTube', href: settings.socials.youtube ?? '#' },
+		{ name: 'facebook', label: 'Facebook', href: settings.socials.facebook ?? '#' },
+		{ name: 'tiktok', label: 'TikTok', href: settings.socials.tiktok ?? '#' }
 	] as const);
 
 </script>
@@ -90,8 +90,7 @@
 	<div class="wrap bottom">
 		<div class="legal">
 			<span class="star" aria-hidden="true"><Star /></span>
-			<span>© {new Date().getFullYear()} Southstar</span>
-			<span>ABN {settings.abn}</span>
+			<span>Copyright © {new Date().getFullYear()} Southstar</span>
 			<nav class="legal-links" aria-label="Legal">
 				<a href="/legal/terms">Terms &amp; Conditions</a>
 				<a href="/legal/privacy">Privacy Policy</a>

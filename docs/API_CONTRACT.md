@@ -68,15 +68,19 @@ type CartItem = { id: string; variant_id: string; product_slug: string; title: s
 | GET | `/api/products/:slug` | | `Product` |
 | GET | `/api/products/:slug/recommendations` | | `ProductSummary[]` (≤ 4): admin-pinned `related_product_ids` (in order) → co-purchased (order_items co-occurrence on paid/shipped orders) → same collection → featured fill. Excludes the product and anything with no stock. One ranking query; cached 60 s like other public GETs |
 | GET | `/api/collections` | | `{ items: {slug,title,hero}[] }` |
+| GET | `/api/shop/categories` | | `{ items: { slug, label, image: Image \| null }[] }` — active Shop All tiles in admin order; collections with no active product omitted (PLAN 62) |
+| GET | `/api/shop/popular` | | `ProductSummary[]` (≤ 12): units sold on paid orders in the last 90 days, then featured/sort fill; in stock only (PLAN 65) |
+| GET | `/api/search/trending` | | `{ terms: string[] }` (≤ 8, lowercase): most-searched terms over 14 days that returned results, ≥ 2 searches each (PLAN 64) |
 | GET | `/api/collections/:slug` | | `Collection` |
 | GET | `/api/posts` | `?page=&tag=` | `{ items: PostSummary[], total }` |
 | GET | `/api/posts/:slug` | | `Post` |
 | GET | `/api/pages/:slug` | | `Page` |
-| GET | `/api/settings/public` | | `{ socials: {instagram,youtube,facebook,tiktok}, abn, free_shipping_threshold: Money, currencies: string[] }` |
+| GET | `/api/settings/public` | | `{ pause, banners: { id, message, link, bg, animate }[], socials: {instagram,youtube,facebook,tiktok}, abn, free_shipping_threshold: Money, currencies: string[], ships_to }` — `banners` = active announcement bars in page order (PLAN 68) |
 | GET | `/api/cart` | | `Cart` (creates if none, sets `ss_cart` cookie) |
 | POST | `/api/cart/items` | `{ variant_id, qty }` | `Cart` |
 | PATCH | `/api/cart/items/:id` | `{ qty }` | `Cart` |
 | DELETE | `/api/cart/items/:id` | | `Cart` |
+| GET | `/api/cart/suggestions?currency=` | | `ProductSummary[]` (≤ 10) for the cart's “You Might Also Like”: pinned related of cart products → bought together (paid orders) → best sellers (90 days) → featured fill. Never a product already in the cart; active + in stock. Reads `ss_cart` but never creates a cart; not publicly cached (PLAN 67) |
 | POST | `/api/cart/code` | `{ code }` | `Cart` or 422 `code_invalid` / `code_not_combinable` |
 | DELETE | `/api/cart/code` | | `Cart` |
 | POST | `/api/checkout` | `{ currency }` | `{ client_secret }` (Stripe Embedded Checkout) |
@@ -91,6 +95,8 @@ type CartItem = { id: string; variant_id: string; product_slug: string; title: s
 ### Product list filters (`GET /api/products`)
 
 - `collection`, `size`, `colour`: comma-separated values, OR within a param, AND across params (≤ 20 values each).
+- `gender`: `mens,womens,unisex,kids` (OR; unknown values ignored). Unisex products also match `mens`/`womens`. Facet `facets.genders: FacetValue[]` (unisex products counted under mens, womens and unisex). Product detail carries `gender` (PLAN 63).
+- A page-1 `q` search that returns results is counted for trending (PLAN 64); cached repeats aren't.
 - Variant-level filters (`size`, `colour`, `in_stock`, `on_sale`, price) must all hold for **the same variant** ("M in Navy, in stock, under $100").
 - `price_min` / `price_max`: request-currency **minor units**, compared against the variant's effective AUD price (live sales applied) converted at the current FX rate — approximate for non-AUD (nice rounding / per-currency overrides are display-only).
 - `on_sale=true`: a live sale price **or** `compare_at > price` (matches the `sale` badge). `in_stock=true`: stock > 0.
@@ -480,3 +486,17 @@ Admin:
 - `GET /api/admin/payment-methods?org_id=|customer_id=` (both roles) → `{ items: SavedMethod[], can_remove }`
 - `DELETE /api/admin/payment-methods/:id` — superadmin + step-up (S21); detached in Stripe; audited.
 - To-Do sources: `becs_mandate_failed` (High), `operator_card_expiring` (Normal; card expired or ending within 30 days, approved orgs).
+
+### Shop categories (PLAN 62)
+- `GET /api/admin/shop-categories` (both roles) → `{ items: { id, collection_id, slug, title, label, image, hero, active, position, products }[] }`
+- `PUT /api/admin/shop-categories` `{ items: { collection_id, label?, image?: Image, active? }[] }` — replaces the list; order = array order; ≤ 24; one per collection; image url must be `/…` or `https://`. 400 `too_many_categories` / `duplicate_category` / `invalid_label` / `invalid_image` / `unknown_collection`. Audited `shop_categories.update`.
+- `GET /api/admin/banners` (both roles) → `{ items: { id, message, link, bg, animate, active, position }[] }`
+- `PUT /api/admin/banners` `{ items: { message, link?, bg: "#RRGGBB", animate?, active? }[] }` — replaces the list; order = array order; ≤ 6. 400 `too_many_banners` / `invalid_message` (1–160 after whitespace collapse) / `invalid_link` (same-site `/path` or `https://`) / `invalid_colour`. Audited `banners.update` (PLAN 68).
+- Admin product `gender`: `mens|womens|unisex|kids|null`. Product `images[]` and collection `hero` urls are now checked the same way (400 `invalid_image`).
+- Store settings `socials` go through the affiliate socials normaliser (https on the platform host only; 400 on anything else).
+- Any wrong method on an admin path → 404 (not 405).
+
+### Store pause (PLAN 66)
+- Settings key `pause` = `{ enabled, headline (1–80), message (≤ 600, newlines ok), newsletter }`; `PUT /api/admin/settings` (superadmin + step-up) → 400 `invalid_pause` when out of range. Also in `GET /api/settings/public` → `pause`.
+- While enabled: `POST /api/checkout`, operator reorder confirm → **503** `store_paused`; MCP `create_checkout` → `isError` with the paused message; ACP complete → 503 `service_unavailable` / `store_paused`. Browsing APIs, cart and newsletter signup keep working.
+- Store `socials` saves keep `"#"`/blank as the `"#"` placeholder; real values are normalised to https profile URLs (422 if invalid).

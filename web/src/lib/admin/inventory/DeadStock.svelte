@@ -26,13 +26,15 @@
 	<div><p class="label">Dead Variants<Info term="dead_stock" /></p><p class="k">{items.length}</p></div>
 	<div><p class="label">Cash Tied Up<Info term="cash_tied" /></p><p class="k down">{aud(totalCash)}</p><p class="d">stock × average landed cost</p></div>
 </div>
-<table class="a-table">
-	<thead><tr><th>Variant</th><th>SKU</th><th class="r">Stock</th><th>Last Sale</th><th class="r">Avg Cost<Info term="weighted_avg_cost" /></th><th class="r">Cash Tied<Info term="cash_tied" /></th></tr></thead>
-	<tbody>
-		{#each items as d (d.variant_id)}
-			<tr><td>{d.product_title} — {d.variant_label}</td><td class="mono">{d.sku}</td><td class="r mono">{num(d.stock)}</td><td class="mono">{d.last_sale_at ? date(d.last_sale_at) : 'Never'}</td><td class="r mono">{aud(d.avg_cost_aud)}</td><td class="r mono">{aud(d.cash_tied_aud)}</td></tr>
-		{:else}
-			<tr><td colspan="6" class="a-empty">No dead stock.</td></tr>
-		{/each}
-	</tbody>
-</table>
+<div class="a-scroll">
+	<table class="a-table">
+		<thead><tr><th>Variant</th><th>SKU</th><th class="r">Stock</th><th>Last Sale</th><th class="r">Avg Cost<Info term="weighted_avg_cost" /></th><th class="r">Cash Tied<Info term="cash_tied" /></th></tr></thead>
+		<tbody>
+			{#each items as d (d.variant_id)}
+				<tr><td>{d.product_title} — {d.variant_label}</td><td class="mono">{d.sku}</td><td class="r mono">{num(d.stock)}</td><td class="mono">{d.last_sale_at ? date(d.last_sale_at) : 'Never'}</td><td class="r mono">{aud(d.avg_cost_aud)}</td><td class="r mono">{aud(d.cash_tied_aud)}</td></tr>
+			{:else}
+				<tr><td colspan="6" class="a-empty">No dead stock.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>

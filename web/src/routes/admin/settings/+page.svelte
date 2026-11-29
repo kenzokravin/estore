@@ -21,6 +21,7 @@
 		low_stock_email: string;
 		admin_session_days: number;
 		admin_idle_minutes: number | null;
+		pause: { enabled: boolean; headline: string; message: string; newsletter: boolean };
 	};
 	let s = $state<Settings | null>(null);
 	let err = $state<string | null>(null);
@@ -28,7 +29,7 @@
 
 	$effect(() => {
 		load<Settings>('/settings', data.demo)
-			.then((r) => (s = r))
+			.then((r) => (s = { ...r, pause: r.pause ?? { enabled: false, headline: 'Back Soon', message: '', newsletter: true } }))
 			.catch((e) => (err = e.message));
 	});
 
@@ -54,6 +55,20 @@
 	{#if saved}<p class="notice ok">Saved</p>{/if}
 	{#if s}
 		<form class="a-stack" onsubmit={save}>
+			<section class="a-card pause" class:on={s.pause.enabled}>
+				<h2>Pause Store<Info term="store_pause" /></h2>
+				<label class="check"><input type="checkbox" bind:checked={s.pause.enabled} /> {s.pause.enabled ? 'Store Is Paused' : 'Pause The Store'}</label>
+				<p class="hint">
+					{s.pause.enabled
+						? 'Shoppers see only the holding page below. Checkout and agent orders are closed. Signed-in admins still see the full site. Save to apply.'
+						: 'Replaces the whole storefront with a holding page (statement + newsletter signup) and closes ordering. Signed-in admins still see the full site.'}
+				</p>
+				<div class="a-row">
+					<label class="field"><span>Headline</span><input bind:value={s.pause.headline} maxlength="80" required /></label>
+					<label class="check nl"><input type="checkbox" bind:checked={s.pause.newsletter} /> Show Newsletter Signup</label>
+				</div>
+				<label class="field"><span>Statement</span><textarea bind:value={s.pause.message} maxlength="600" style="min-height:80px" placeholder="We're getting the next drop ready…"></textarea></label>
+			</section>
 			<div class="two">
 				<section class="a-card">
 					<h2>Social Links</h2>
@@ -136,5 +151,18 @@
 		.two {
 			grid-template-columns: 1fr;
 		}
+	}
+	.pause.on {
+		border-color: var(--accent);
+		box-shadow: inset 3px 0 0 var(--accent);
+	}
+	.pause .hint {
+		margin: 0;
+		font-size: 13px;
+		color: var(--grey-2);
+	}
+	.pause .nl {
+		align-self: end;
+		min-height: 40px;
 	}
 </style>

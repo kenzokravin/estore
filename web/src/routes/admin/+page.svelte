@@ -106,35 +106,39 @@
 
 			<section class="a-card">
 				<h2>Where Sales Come From<Info term="attribution" /></h2>
-				<table class="a-table">
-					<thead><tr><th>Channel<Info term="channel" /></th><th>Source<Info term="source" /></th><th class="r">Visits</th><th class="r">Orders</th><th class="r">Revenue</th><th style="width:28%"></th></tr></thead>
-					<tbody>
-						{#each stats.by_channel as r (r.channel + r.source)}
-							<tr>
-								<td>{r.channel}</td>
-								<td class="mono">{r.source}</td>
-								<td class="r mono">{r.visits.toLocaleString()}</td>
-								<td class="r mono">{r.orders}</td>
-								<td class="r mono">{r.revenue.formatted}</td>
-								<td><div class="bar" class:ai={r.channel === 'AI Assistant' || r.channel === 'Agentic'} style="width:{(r.revenue.amount / maxRev) * 100}%"></div></td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
+				<div class="a-scroll">
+					<table class="a-table">
+						<thead><tr><th>Channel<Info term="channel" /></th><th>Source<Info term="source" /></th><th class="r">Visits</th><th class="r">Orders</th><th class="r">Revenue</th><th style="width:28%"></th></tr></thead>
+						<tbody>
+							{#each stats.by_channel as r (r.channel + r.source)}
+								<tr>
+									<td>{r.channel}</td>
+									<td class="mono">{r.source}</td>
+									<td class="r mono">{r.visits.toLocaleString()}</td>
+									<td class="r mono">{r.orders}</td>
+									<td class="r mono">{r.revenue.formatted}</td>
+									<td><div class="bar" class:ai={r.channel === 'AI Assistant' || r.channel === 'Agentic'} style="width:{(r.revenue.amount / maxRev) * 100}%"></div></td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
 			</section>
 
 			<section class="a-card" style="margin-top:20px">
 				<h2>Affiliate Sales</h2>
-				<table class="a-table">
-					<thead><tr><th>Code</th><th>Affiliate</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Commission<Info term="commission" /></th></tr></thead>
-					<tbody>
-						{#each stats.affiliates as a (a.code)}
-							<tr><td class="mono">{a.code}</td><td>{a.name}</td><td class="r mono">{a.orders}</td><td class="r mono">{a.revenue.formatted}</td><td class="r mono">{a.commission.formatted}</td></tr>
-						{:else}
-							<tr><td colspan="5" class="a-empty">No affiliate sales in this period.</td></tr>
-						{/each}
-					</tbody>
-				</table>
+				<div class="a-scroll">
+					<table class="a-table">
+						<thead><tr><th>Code</th><th>Affiliate</th><th class="r">Orders</th><th class="r">Revenue</th><th class="r">Commission<Info term="commission" /></th></tr></thead>
+						<tbody>
+							{#each stats.affiliates as a (a.code)}
+								<tr><td class="mono">{a.code}</td><td>{a.name}</td><td class="r mono">{a.orders}</td><td class="r mono">{a.revenue.formatted}</td><td class="r mono">{a.commission.formatted}</td></tr>
+							{:else}
+								<tr><td colspan="5" class="a-empty">No affiliate sales in this period.</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
 			</section>
 		{:else if !statsErr}
 			<p class="label">Loading…</p>

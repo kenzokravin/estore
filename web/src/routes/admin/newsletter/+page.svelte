@@ -2,7 +2,7 @@
 	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
-	import { aud } from '$lib/admin/fmt';
+	import { aud, date } from '$lib/admin/fmt';
 
 	let { data } = $props();
 	type Row = {
@@ -51,7 +51,7 @@
 					<td><a href="/admin/newsletter/{r.id}">{r.subject}</a></td>
 					<td><span class="pill">{r.segment}</span></td>
 					<td><span class="pill {r.status}">{r.status}</span></td>
-					<td class="mono">{r.sent_at ? new Date(r.sent_at).toLocaleDateString('en-AU') : '—'}</td>
+					<td class="mono">{date(r.sent_at)}</td>
 					<td class="r mono">{num(r.sends)}</td>
 					<td class="r mono">{num(r.delivered)}</td>
 					<td class="r mono">{num(r.opened)} <span class="muted">{pct(r.opens)}</span></td>

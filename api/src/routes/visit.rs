@@ -34,7 +34,13 @@ fn clip(s: Option<String>, n: usize) -> Option<String> {
     s.map(|s| s.trim().chars().take(n).collect::<String>()).filter(|s| !s.is_empty())
 }
 
-async fn visit(State(st): State<AppState>, jar: CookieJar, Json(b): Json<Body>) -> AppResult<(CookieJar, Json<Value>)> {
+async fn visit(
+    State(st): State<AppState>,
+    client: crate::auth::ClientInfo,
+    jar: CookieJar,
+    Json(b): Json<Body>,
+) -> AppResult<(CookieJar, Json<Value>)> {
+    st.limits.visit.ip(client.ip)?;
     let referrer = clip(b.referrer, 500);
     let utm_source = clip(b.utm_source, 100);
     let utm_medium = clip(b.utm_medium, 100);

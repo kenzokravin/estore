@@ -30,21 +30,23 @@
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	{#if failures >= 3}<p class="notice err">{failures} failed logins on this page — check for credential stuffing. Login is rate-limited per IP.</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>When</th><th>Who</th><th>Email</th><th>IP</th><th>Device</th><th>Result</th></tr></thead>
-		<tbody>
-			{#each items as l (l.id)}
-				<tr class:loss={!l.success}>
-					<td class="mono">{dt(l.at)}</td>
-					<td><span class="pill">{l.subject_type}</span></td>
-					<td class="mono">{l.email}</td>
-					<td class="mono">{l.ip}</td>
-					<td>{l.ua}</td>
-					<td>{#if l.success}<span class="label">OK</span>{:else}<span class="flag loss">Failed</span>{/if}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>When</th><th>Who</th><th>Email</th><th>IP</th><th>Device</th><th>Result</th></tr></thead>
+			<tbody>
+				{#each items as l (l.id)}
+					<tr class:loss={!l.success}>
+						<td class="mono">{dt(l.at)}</td>
+						<td><span class="pill">{l.subject_type}</span></td>
+						<td class="mono">{l.email}</td>
+						<td class="mono">{l.ip}</td>
+						<td>{l.ua}</td>
+						<td>{#if l.success}<span class="label">OK</span>{:else}<span class="flag loss">Failed</span>{/if}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 	<div class="a-pager">
 		<button class="btn ghost a-btn" disabled={pg <= 1} onclick={() => pg--}>Prev</button>
 		<span>Page {pg}</span>

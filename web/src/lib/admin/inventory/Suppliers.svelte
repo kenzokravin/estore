@@ -56,17 +56,19 @@
 		<div class="row"><button class="btn a-btn">Save</button><button type="button" class="btn ghost a-btn" onclick={() => (edit = null)}>Cancel</button></div>
 	</form>
 {/if}
-<table class="a-table">
-	<thead><tr><th>Name</th><th>Contact</th><th>Email</th><th>Currency</th><th class="r">Lead Days<Info term="lead_time" /></th><th></th></tr></thead>
-	<tbody>
-		{#each items as s (s.id)}
-			<tr>
-				<td>{s.name}</td><td>{s.contact}</td><td class="mono">{s.email}</td><td class="mono">{s.currency}</td><td class="r mono">{s.lead_days}</td>
-				<td class="r">{#if writable}<button class="btn ghost a-btn" onclick={() => (edit = { ...s })}>Edit</button> <button class="btn ghost a-btn" onclick={() => del(s)}>Delete</button>{/if}</td>
-			</tr>
-		{/each}
-	</tbody>
-</table>
+<div class="a-scroll">
+	<table class="a-table">
+		<thead><tr><th>Name</th><th>Contact</th><th>Email</th><th>Currency</th><th class="r">Lead Days<Info term="lead_time" /></th><th></th></tr></thead>
+		<tbody>
+			{#each items as s (s.id)}
+				<tr>
+					<td>{s.name}</td><td>{s.contact}</td><td class="mono">{s.email}</td><td class="mono">{s.currency}</td><td class="r mono">{s.lead_days}</td>
+					<td class="r">{#if writable}<button class="btn ghost a-btn" onclick={() => (edit = { ...s })}>Edit</button> <button class="btn ghost a-btn" onclick={() => del(s)}>Delete</button>{/if}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <style>
 	.ed {

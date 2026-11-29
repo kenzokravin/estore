@@ -3,6 +3,7 @@
 	import PageHead from '$lib/components/PageHead.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { cart } from '$lib/cart.svelte';
+	import CartSuggestions from '$lib/components/CartSuggestions.svelte';
 
 	let code = $state('');
 	let codeError = $state<string | null>(null);
@@ -30,8 +31,10 @@
 			<p>Your cart is empty.</p>
 			<a class="btn" href="/shop">Shop Now</a>
 		</div>
+		<div class="sg"><CartSuggestions reveal={false} /></div>
 	{:else}
 		<div class="layout">
+			<div class="main">
 			<table class="items">
 				<thead class="label"><tr><th>Product</th><th>Qty</th><th class="r">Total</th></tr></thead>
 				<tbody>
@@ -47,7 +50,7 @@
 									<p class="mono unit">{it.unit.formatted}</p>
 								</div>
 							</td>
-							<td>
+							<td class="ctl">
 								<div class="qty">
 									<button aria-label="Decrease" disabled={cart.busy} onclick={() => cart.setQty(it.id, it.qty - 1)}><Icon name="minus" size={14} /></button>
 									<span class="mono">{it.qty}</span>
@@ -60,6 +63,8 @@
 					{/each}
 				</tbody>
 			</table>
+			<div class="sg"><CartSuggestions reveal={false} /></div>
+			</div>
 
 			<aside class="sum">
 				<h2 class="h">Summary</h2>
@@ -207,9 +212,98 @@
 	.hint a {
 		text-decoration: underline;
 	}
+	.main {
+		min-width: 0;
+	}
+	.sg {
+		margin-top: 32px;
+		min-width: 0;
+	}
+	.prod strong {
+		font-weight: 500;
+	}
 	@media (max-width: 900px) {
 		.layout {
 			grid-template-columns: 1fr;
+			gap: 32px;
+		}
+		.sum {
+			position: static;
+		}
+	}
+	/* Phones / portrait: each line becomes a card-like row — image + details on top, qty/remove and the
+	   line total underneath — instead of a squeezed three-column table. */
+	@media (max-width: 720px), (orientation: portrait) and (max-width: 900px) {
+		.items thead {
+			display: none;
+		}
+		.items,
+		.items tbody {
+			display: block;
+		}
+		.items tbody {
+			border-top: var(--rule-ink);
+		}
+		.items tr {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas:
+				'prod prod'
+				'ctl total';
+			align-items: center;
+			gap: 14px 12px;
+			padding: 18px 0;
+			border-bottom: var(--rule);
+		}
+		.items td {
+			display: block;
+			padding: 0;
+			border: 0;
+		}
+		.items td.prod {
+			grid-area: prod;
+			display: flex;
+			gap: 14px;
+		}
+		.thumb {
+			width: 84px;
+		}
+		.prod strong {
+			font-size: 15px;
+			line-height: 1.3;
+		}
+		.items td.ctl {
+			grid-area: ctl;
+			display: flex;
+			align-items: center;
+			gap: 18px;
+			padding-left: 98px; /* line up under the details, not the image */
+		}
+		.qty button {
+			width: 40px;
+			height: 40px;
+		}
+		.qty span {
+			min-width: 28px;
+			font-size: 14px;
+		}
+		.rm {
+			padding: 0;
+		}
+		td.r {
+			grid-area: total;
+			font-size: 15px;
+		}
+		.sum {
+			padding: 20px;
+			gap: 16px;
+		}
+		.codeform .input {
+			min-width: 0;
+			flex: 1;
+		}
+		.sg {
+			margin-right: calc(-1 * var(--gutter)); /* swipe row bleeds to the screen edge */
 		}
 	}
 </style>

@@ -8,7 +8,7 @@
 		['What is your returns policy?', 'Return unworn items with tags within 30 days. Start a return from your account.'],
 		['Can I pay with Afterpay?', 'Yes. Afterpay, Apple Pay, Google Pay, Link and all major cards are accepted at checkout.'],
 		['Can I use more than one discount code?', 'One code per order. Welcome, affiliate and promotional codes cannot be combined.'],
-		['Do you offer bulk or crew pricing?', 'Yes — charter, tour and marine operators can apply for a commercial account with contract pricing and invoice terms.'],
+		['Do you offer bulk or crew pricing?', 'Yes — charter, tour and marine operators, and retailers or stockists, can apply for a commercial (B2B) account with contract pricing and invoice terms.'],
 		['Why do I see prices in my currency?', 'We show prices in your local currency for convenience. Checkout is currently available to Australian addresses only.'],
 		['How do I care for UPF fabrics?', 'Cold wash, line dry in the shade, no fabric softener. UPF protection lasts the life of the garment.']
 	];

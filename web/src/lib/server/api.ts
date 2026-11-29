@@ -15,16 +15,28 @@ import type {
 	ProductList,
 	ProductQuery,
 	PublicSettings,
-	ActiveSale
+	ActiveSale,
+	ShopCategory
 } from '$lib/types';
 
 const base = () => env.API_URL ?? 'http://localhost:8080';
+
+/** The shopper's IP for the api's per-IP rate limits (it trusts this only from private-network peers).
+ *  Behind Caddy, adapter-node reads it from X-Forwarded-For (ADDRESS_HEADER / XFF_DEPTH). */
+function clientIp(event: Pick<RequestEvent, 'getClientAddress'>): Record<string, string> {
+	try {
+		return { 'x-forwarded-for': event.getClientAddress() };
+	} catch {
+		return {};
+	}
+}
 
 class Offline extends Error {}
 let warned = false;
 
 /** Server-side api client bound to the request (forwards cookies + currency). */
-export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
+export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals' | 'getClientAddress'>) {
+	const fwd = clientIp(event);
 	const cur = event.locals.currency;
 
 	async function get<T>(path: string, params: Record<string, string | undefined> = {}): Promise<T | null> {
@@ -33,7 +45,7 @@ export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
 		let res: Response;
 		try {
 			res = await event.fetch(`${base()}${path}?${q}`, {
-				headers: { cookie: event.request.headers.get('cookie') ?? '', accept: 'application/json' },
+				headers: { cookie: event.request.headers.get('cookie') ?? '', accept: 'application/json', ...fwd },
 				signal: AbortSignal.timeout(4000)
 			});
 		} catch {
@@ -78,6 +90,15 @@ export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
 		product: (slug: string) => withFallback<Product>(() => get(`/api/products/${encodeURIComponent(slug)}`), () => fallback.product(slug, cur)),
 		collections: () =>
 			withFallback<{ items: CollectionRef[] }>(() => get('/api/collections'), () => fallback.collections()).then((r) => r ?? { items: [] }),
+		popular: () =>
+			withFallback<ProductSummary[]>(
+				() => get('/api/shop/popular'),
+				() => fallback.products(cur, new URLSearchParams({ featured: 'true' })).items
+			).then((r) => r ?? []),
+		shopCategories: () =>
+			withFallback<{ items: ShopCategory[] }>(() => get('/api/shop/categories'), () => fallback.shopCategories()).then(
+				(r) => r?.items ?? []
+			),
 		collection: (slug: string) =>
 			withFallback<Collection>(() => get(`/api/collections/${encodeURIComponent(slug)}`), () => fallback.collection(slug, cur)),
 		posts: (p: PostQuery = {}) => {
@@ -102,12 +123,12 @@ export function api(event: Pick<RequestEvent, 'fetch' | 'request' | 'locals'>) {
 
 /** Raw passthrough for admin pages: returns parsed JSON or null if offline. */
 export async function adminGet<T>(
-	event: Pick<RequestEvent, 'fetch' | 'request'>,
+	event: Pick<RequestEvent, 'fetch' | 'request' | 'getClientAddress'>,
 	path: string
 ): Promise<{ data: T | null; status: number; offline: boolean }> {
 	try {
 		const res = await event.fetch(`${base()}${path}`, {
-			headers: { cookie: event.request.headers.get('cookie') ?? '', accept: 'application/json' },
+			headers: { cookie: event.request.headers.get('cookie') ?? '', accept: 'application/json', ...clientIp(event) },
 			signal: AbortSignal.timeout(4000)
 		});
 		if (!res.ok) return { data: null, status: res.status, offline: false };

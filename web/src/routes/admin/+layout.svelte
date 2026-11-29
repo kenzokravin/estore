@@ -185,6 +185,9 @@
 						<p class="label role">{ROLE_LABEL[data.me.role] ?? data.me.role}</p>
 					</div>
 				</div>
+				<a class="item" href="/" onpointerenter={(e) => showTip(e, 'Back To Site')} onpointerleave={hideTip} aria-label="Back To Site">
+					<Icon name="site" /><span class="item-label">Back To Site</span>
+				</a>
 				<button class="item out" onclick={logout} onpointerenter={(e) => showTip(e, 'Sign Out')} onpointerleave={hideTip} aria-label="Sign Out">
 					<Icon name="login" /><span class="item-label">Sign Out</span>
 				</button>
@@ -205,8 +208,9 @@
 	.shell {
 		--side-w: 236px;
 		--rail-w: 56px;
+		--col: var(--side-w); /* current sidebar width: full, or rail when collapsed / tablet */
 		display: grid;
-		grid-template-columns: var(--side-w) minmax(0, 1fr);
+		grid-template-columns: var(--col) minmax(0, 1fr);
 		min-height: 100vh;
 	}
 	.topbar,
@@ -214,10 +218,16 @@
 	.side-head .close-btn {
 		display: none;
 	}
+	/* Fixed, not sticky: always spans the viewport top to bottom and scrolls on its own,
+	   independent of the page (sticky breaks under body overflow-x on some mobile browsers). */
 	.side {
-		position: sticky;
-		top: 0;
+		position: fixed;
+		inset: 0 auto 0 0;
+		z-index: 30;
+		width: var(--col);
 		height: 100vh;
+		height: 100dvh;
+		overscroll-behavior: contain;
 		overflow-y: auto;
 		overflow-x: hidden;
 		display: flex;
@@ -426,6 +436,7 @@
 		padding: 0 18px 8px;
 	}
 	.main {
+		grid-column: 2;
 		min-width: 0;
 	}
 	.rail-tip {
@@ -445,7 +456,7 @@
 
 	/* ── icon rail: manual collapse, or automatically at ≤ 1100px ── */
 	.shell.collapsed {
-		grid-template-columns: var(--rail-w) minmax(0, 1fr);
+		--col: var(--rail-w);
 	}
 	.shell.collapsed .side-head {
 		flex-direction: column;
@@ -487,7 +498,7 @@
 	}
 	@media (max-width: 1100px) and (min-width: 721px) {
 		.shell {
-			grid-template-columns: var(--rail-w) minmax(0, 1fr);
+			--col: var(--rail-w);
 		}
 		.side-head {
 			flex-direction: column;
@@ -535,6 +546,9 @@
 		.shell,
 		.shell.collapsed {
 			grid-template-columns: minmax(0, 1fr);
+		}
+		.main {
+			grid-column: 1;
 		}
 		.topbar {
 			position: sticky;

@@ -36,13 +36,15 @@
 			</div>
 		{/each}
 	</div>
-	<table class="visually-hidden">
-		<caption>{title}</caption>
-		<thead><tr><th>Period</th><th>{seriesLabel || 'Value'}</th>{#if overlayLabel}<th>{overlayLabel}</th>{/if}</tr></thead>
-		<tbody>
-			{#each points as p (p.label)}<tr><td>{p.label}</td><td>{format(p.value)}</td>{#if overlayLabel}<td>{p.overlay != null ? format(p.overlay) : ''}</td>{/if}</tr>{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="visually-hidden">
+			<caption>{title}</caption>
+			<thead><tr><th>Period</th><th>{seriesLabel || 'Value'}</th>{#if overlayLabel}<th>{overlayLabel}</th>{/if}</tr></thead>
+			<tbody>
+				{#each points as p (p.label)}<tr><td>{p.label}</td><td>{format(p.value)}</td>{#if overlayLabel}<td>{p.overlay != null ? format(p.overlay) : ''}</td>{/if}</tr>{/each}
+			</tbody>
+		</table>
+	</div>
 </figure>
 
 <style>

@@ -24,23 +24,25 @@
 		{#each [['', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']] as [v, l] (v)}<button class:on={status === v} onclick={() => (status = v)}>{l}</button>{/each}
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Business</th><th>ABN<Info term="abn" /></th><th>Type</th><th>Status</th><th>Terms<Info term="invoice_terms" /></th><th class="r">Members</th><th class="r">Orders</th><th class="r">Revenue</th></tr></thead>
-		<tbody>
-			{#each rows as o (o.id)}
-				<tr class="click" onclick={() => goto(`/admin/operators/${o.id}`)}>
-					<td><a href="/admin/operators/{o.id}">{o.name}</a></td>
-					<td class="mono">{o.abn}</td>
-					<td>{o.type}</td>
-					<td><span class="pill" class:on={o.status === 'approved'} class:draft={o.status === 'pending'}>{o.status}</span></td>
-					<td>{TERMS[o.terms] ?? o.terms}</td>
-					<td class="r mono">{o.members}</td>
-					<td class="r mono">{num(o.orders)}</td>
-					<td class="r mono">{aud(o.revenue_aud)}</td>
-				</tr>
-			{:else}
-				<tr><td colspan="8" class="a-empty">No operators.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Business</th><th>ABN<Info term="abn" /></th><th>Type</th><th>Status</th><th>Terms<Info term="invoice_terms" /></th><th class="r">Members</th><th class="r">Orders</th><th class="r">Revenue</th></tr></thead>
+			<tbody>
+				{#each rows as o (o.id)}
+					<tr class="click" onclick={() => goto(`/admin/operators/${o.id}`)}>
+						<td><a href="/admin/operators/{o.id}">{o.name}</a></td>
+						<td class="mono">{o.abn}</td>
+						<td>{o.type}</td>
+						<td><span class="pill" class:on={o.status === 'approved'} class:draft={o.status === 'pending'}>{o.status}</span></td>
+						<td>{TERMS[o.terms] ?? o.terms}</td>
+						<td class="r mono">{o.members}</td>
+						<td class="r mono">{num(o.orders)}</td>
+						<td class="r mono">{aud(o.revenue_aud)}</td>
+					</tr>
+				{:else}
+					<tr><td colspan="8" class="a-empty">No operators.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>

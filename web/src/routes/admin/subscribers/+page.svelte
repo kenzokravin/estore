@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { date } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { load } from '$lib/admin/mock';
 	import { adm, qs } from '$lib/admin/api';
@@ -47,22 +48,24 @@
 		</label>
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Joined</th><th></th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				<tr>
-					<td>{r.email}</td>
-					<td><span class="pill {r.status}">{r.status}</span></td>
-					<td class="mono">{r.source}</td>
-					<td class="mono">{new Date(r.created_at).toLocaleDateString('en-AU')}</td>
-					<td class="r">{#if r.status !== 'unsubscribed'}<button class="btn ghost a-btn" onclick={() => unsub(r)}>Unsubscribe</button>{/if}</td>
-				</tr>
-			{:else}
-				<tr><td colspan="5" class="a-empty">No subscribers.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Joined</th><th></th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					<tr>
+						<td>{r.email}</td>
+						<td><span class="pill {r.status}">{r.status}</span></td>
+						<td class="mono">{r.source}</td>
+						<td class="mono">{date(r.created_at)}</td>
+						<td class="r">{#if r.status !== 'unsubscribed'}<button class="btn ghost a-btn" onclick={() => unsub(r)}>Unsubscribe</button>{/if}</td>
+					</tr>
+				{:else}
+					<tr><td colspan="5" class="a-empty">No subscribers.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 	<div class="a-pager">
 		<button class="btn ghost a-btn" disabled={pg <= 1} onclick={() => pg--}>Prev</button>
 		<span>Page {pg}</span>

@@ -6,7 +6,20 @@ permissions:
   contents: read
   packages: write
 jobs:
+  # SECURITY S18: known-vulnerable dependencies block the deploy.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo audit
+        run: cargo install cargo-audit --locked && cd api && cargo audit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (high+)
+        run: cd web && npm ci --ignore-scripts && npm audit --omit=dev --audit-level=high
   build-deploy:
+    needs: audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

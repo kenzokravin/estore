@@ -30,6 +30,7 @@ export type Variant = {
 export type Product = ProductSummary & {
 	description_html: string;
 	specs: { key: string; value: string }[];
+	gender?: Gender | null;
 	options: { name: string; values: string[] }[];
 	variants: Variant[];
 	images: Image[];
@@ -48,10 +49,13 @@ export type SizeChart = {
 };
 
 export type FacetValue = { value: string; count: number };
+export type Gender = 'mens' | 'womens' | 'unisex' | 'kids';
 export type Facets = {
 	collections: { slug: string; title: string; count: number }[];
 	sizes: FacetValue[];
 	colours: FacetValue[];
+	/** mens | womens | unisex | kids — unisex products count toward mens and womens too. */
+	genders?: FacetValue[];
 	price_min: Money | null;
 	price_max: Money | null;
 	in_stock: number;
@@ -68,6 +72,7 @@ export type ProductQuery = {
 	per_page?: string;
 	size?: string;
 	colour?: string;
+	gender?: string;
 	price_min?: string;
 	price_max?: string;
 };
@@ -75,6 +80,8 @@ export type ProductQuery = {
 export type ProductList = { items: ProductSummary[]; total: number; page?: number; per_page?: number; facets?: Facets };
 
 export type CollectionRef = { slug: string; title: string; hero: Image | null };
+/** Shop All tile (PLAN 62): links to /shop?collection=slug. */
+export type ShopCategory = { slug: string; label: string; image: Image | null };
 export type Collection = {
 	slug: string;
 	title: string;
@@ -127,7 +134,14 @@ export type Cart = {
 	total: Money;
 };
 
+/** `bg` is `#RRGGBB`; `link` a same-site path or https URL. */
+export type AnnouncementBar = { id: string; message: string; link: string | null; bg: string; animate: boolean };
+
 export type PublicSettings = {
+	/** Store pause (PLAN 66): storefront shows a holding page; purchases are refused. */
+	pause: { enabled: boolean; headline: string; message: string; newsletter: boolean };
+	/** Announcement bars above the header, active only, in page order (PLAN 68). */
+	banners?: AnnouncementBar[];
 	socials: { instagram: string; youtube: string; facebook: string; tiktok: string };
 	abn: string;
 	free_shipping_threshold: Money;

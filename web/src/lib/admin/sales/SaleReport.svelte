@@ -50,14 +50,16 @@
 	</section>
 	<section class="a-card" style="margin-top:20px">
 		<h2>Top Products</h2>
-		<table class="a-table">
-			<thead><tr><th>Product</th><th class="r">Units</th><th class="r">Revenue</th><th class="r">Margin</th></tr></thead>
-			<tbody>
-				{#each r.top as t (t.product_title)}
-					<tr class:loss={t.margin_aud < 0}><td>{t.product_title}</td><td class="r mono">{num(t.units)}</td><td class="r mono">{aud(t.revenue_aud)}</td><td class="r mono">{aud(t.margin_aud)}</td></tr>
-				{/each}
-			</tbody>
-		</table>
+		<div class="a-scroll">
+			<table class="a-table">
+				<thead><tr><th>Product</th><th class="r">Units</th><th class="r">Revenue</th><th class="r">Margin</th></tr></thead>
+				<tbody>
+					{#each r.top as t (t.product_title)}
+						<tr class:loss={t.margin_aud < 0}><td>{t.product_title}</td><td class="r mono">{num(t.units)}</td><td class="r mono">{aud(t.revenue_aud)}</td><td class="r mono">{aud(t.margin_aud)}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	</section>
 {:else if !err}
 	<p class="label">Loading…</p>

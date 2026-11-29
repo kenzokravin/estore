@@ -370,6 +370,9 @@ async fn complete(
 }
 
 async fn complete_inner(st: &AppState, p: &Platform, client: &ClientInfo, id: &str, b: CompleteBody) -> AppResult<Response> {
+    if crate::settings::pause(&st.db).await?.enabled {
+        return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "service_unavailable", "store_paused", "The store is paused; orders are closed"));
+    }
     let token = b.payment_data["token"].as_str().unwrap_or_default().to_string();
     if b.payment_data["provider"] != "stripe" || token.is_empty() || token.len() > 255 {
         return Ok(error(StatusCode::BAD_REQUEST, "invalid_request", "invalid_payment_data", "payment_data must be a Stripe shared payment token"));

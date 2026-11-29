@@ -33,6 +33,7 @@ cd api && cargo clippy -- -D warnings && cargo test
 - **Motion < 300ms**. Use `--dur-fast 150ms` / `--dur 200ms` / `--dur-slow 250ms`. Never exceed 300ms. Honour `prefers-reduced-motion`.
 - **Logos**: `web/src/lib/components/Logo.svelte` and `Star.svelte` inline SVG with `fill="currentColor"`. Don't use the raw black SVG files on dark backgrounds.
 - **SEO**: every route sets `<svelte:head>` via `Seo.svelte` (title, description, canonical, OG, Twitter, JSON-LD). Products → `Product`/`Offer`; posts → `BlogPosting`. SSR always on for public routes. Images need `alt`, `width`, `height`.
+- **B2B**: “operator” in code (`orgs`, `/api/operator/*`, `/admin/operators`) = any B2B account — commercial operators **and retailers/stockists**, all through the same portal (PLAN 6).
 - **Agent route** (`/agent`, `/llms.txt`) is hidden from humans: no nav/footer links, `X-Robots-Tag: noindex`. Agents find it via `/llms.txt` and `robots.txt`. "ACP" in code = Agentic Commerce Protocol; admin panel = `admin`.
 - **Admin is hidden**: never link `/admin` anywhere or list it in robots/sitemap. Unauthed `/api/admin/*` → 404.
 - **Audit log**: every admin mutation calls `audit::record` in the same transaction. `audit_log` is append-only — never add update/delete paths.

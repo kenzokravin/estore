@@ -143,7 +143,7 @@
 				hideSoon();
 			}}
 		>
-			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+			<svg viewBox="0 0 16 16" width="14" height="14" class="ic" aria-hidden="true" focusable="false">
 				<circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.25" />
 				<rect x="7.3" y="7" width="1.4" height="4.6" fill="currentColor" />
 				<rect x="7.3" y="4.2" width="1.4" height="1.4" fill="currentColor" />
@@ -181,9 +181,26 @@
 <style>
 	.info {
 		display: inline-flex;
-		vertical-align: -2px;
-		margin-left: 4px;
+		vertical-align: -0.15em;
+		margin-left: 0.3em;
 		line-height: 1;
+		flex: none;
+	}
+	/* Scales with the label it sits in (tiny uppercase labels get a smaller glyph), so it never
+	   stands taller than the line and pushes into the input/row below. */
+	.ic {
+		width: clamp(11px, 1.15em, 14px);
+		height: clamp(11px, 1.15em, 14px);
+	}
+	/* Phones / portrait: smaller glyph and gap so it doesn't crowd or overlap neighbouring text. */
+	@media (max-width: 720px), (orientation: portrait) and (max-width: 1024px) {
+		.info {
+			margin-left: 3px;
+		}
+		.ic {
+			width: clamp(10px, 1.1em, 12px);
+			height: clamp(10px, 1.1em, 12px);
+		}
 	}
 	.i {
 		display: inline-flex;

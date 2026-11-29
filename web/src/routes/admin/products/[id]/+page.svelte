@@ -31,6 +31,7 @@
 		subtitle: string;
 		status: 'active' | 'draft' | 'archived';
 		featured: boolean;
+		gender: 'mens' | 'womens' | 'unisex' | 'kids' | null;
 		description_html: string;
 		description_json: unknown;
 		specs: { key: string; value: string }[];
@@ -50,6 +51,7 @@
 		subtitle: '',
 		status: 'draft',
 		featured: false,
+		gender: null,
 		description_html: '',
 		description_json: null,
 		specs: [{ key: 'Fabric', value: '' }],
@@ -438,6 +440,16 @@
 						<option value="archived">Archived</option>
 					</select>
 					<div class="feat"><label class="check"><input type="checkbox" bind:checked={p.featured} /> Featured (Southstar Pick)</label><Info term="featured" /></div>
+				</section>
+				<section class="a-card">
+					<h2>Gender<Info term="gender" /></h2>
+					<select class="input" bind:value={p.gender}>
+						<option value={null}>Not Set</option>
+						<option value="womens">Women</option>
+						<option value="mens">Men</option>
+						<option value="unisex">Unisex (Shows Under Men + Women)</option>
+						<option value="kids">Kids</option>
+					</select>
 				</section>
 				<section class="a-card">
 					<h2>Collections<Info term="collection" /></h2>

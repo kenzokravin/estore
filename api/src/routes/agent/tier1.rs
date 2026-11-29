@@ -111,6 +111,9 @@ fn label(options: &Value) -> String {
 }
 
 pub async fn create_checkout(st: &AppState, caller: &Caller, args: &Value) -> Result<Value, LinkError> {
+    if crate::settings::pause(&st.db).await?.enabled {
+        return Err(LinkError { message: "The store is paused right now — orders are closed. Please check back soon.".into(), quote: None });
+    }
     let args: LinkArgs = serde_json::from_value(args.clone()).map_err(|e| LinkError {
         message: format!("Invalid arguments: {}", e.to_string().chars().take(160).collect::<String>()),
         quote: None,

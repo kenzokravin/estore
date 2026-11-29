@@ -7,18 +7,20 @@
 </script>
 
 {#if keys.length}
-	<table class="diff">
-		<thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
-		<tbody>
-			{#each keys as k (k)}
-				<tr class:ch={changed(k)}>
-					<td class="k">{k}</td>
-					<td><pre>{fmt(before?.[k])}</pre></td>
-					<td><pre>{fmt(after?.[k])}</pre></td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="diff">
+			<thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+			<tbody>
+				{#each keys as k (k)}
+					<tr class:ch={changed(k)}>
+						<td class="k">{k}</td>
+						<td><pre>{fmt(before?.[k])}</pre></td>
+						<td><pre>{fmt(after?.[k])}</pre></td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {:else}
 	<p class="none">No field changes recorded.</p>
 {/if}

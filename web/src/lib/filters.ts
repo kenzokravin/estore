@@ -10,10 +10,13 @@ export const SORTS = [
 ] as const;
 const SORT_VALUES = new Set<string>(SORTS.map((s) => s.value));
 
+export const GENDER_LABEL: Record<string, string> = { womens: 'Women', mens: 'Men', unisex: 'Unisex', kids: 'Kids' };
+
 export type Filters = {
 	collection: string[];
 	size: string[];
 	colour: string[];
+	gender: string[];
 	price_min: number | null;
 	price_max: number | null;
 	in_stock: boolean;
@@ -41,6 +44,7 @@ export function parseFilters(url: URL): Filters {
 		collection: list(p.get('collection')),
 		size: list(p.get('size')),
 		colour: list(p.get('colour')),
+		gender: list(p.get('gender')).filter((g) => g in GENDER_LABEL),
 		price_min: num(p.get('price_min')),
 		price_max: num(p.get('price_max')),
 		in_stock: p.get('in_stock') === '1' || p.get('in_stock') === 'true',
@@ -59,6 +63,7 @@ export function toApiQuery(f: Filters, currency: string, fixedCollection?: strin
 		collection: fixedCollection ?? (f.collection.join(',') || undefined),
 		size: f.size.join(',') || undefined,
 		colour: f.colour.join(',') || undefined,
+		gender: f.gender.join(',') || undefined,
 		price_min: f.price_min ? String(f.price_min * m) : undefined,
 		price_max: f.price_max ? String(f.price_max * m) : undefined,
 		in_stock: f.in_stock,
@@ -70,7 +75,7 @@ export function toApiQuery(f: Filters, currency: string, fixedCollection?: strin
 }
 
 export const activeCount = (f: Filters) =>
-	f.collection.length + f.size.length + f.colour.length + (f.price_min || f.price_max ? 1 : 0) + (f.in_stock ? 1 : 0) + (f.on_sale ? 1 : 0);
+	f.collection.length + f.size.length + f.colour.length + f.gender.length + (f.price_min || f.price_max ? 1 : 0) + (f.in_stock ? 1 : 0) + (f.on_sale ? 1 : 0);
 
 /** URL with one param changed; any filter change resets pagination. */
 export function withParam(url: URL, key: string, value: string | null): string {

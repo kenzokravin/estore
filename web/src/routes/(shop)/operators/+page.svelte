@@ -10,14 +10,14 @@
 	];
 </script>
 
-<Seo title="Commercial Operators" description="Contract pricing, bulk ordering and invoice terms for charter, tour and marine operators." image="/placeholders/placeholder3.jpg" />
+<Seo title="Commercial Accounts" description="B2B contract pricing, bulk ordering and invoice terms for charter, tour and marine operators, and for retailers and stockists." image="/placeholders/placeholder3.jpg" />
 
 <section class="hero">
 	<img src="/placeholders/placeholder3.jpg" alt="Charter skipper on the water" width="3008" height="2008" fetchpriority="high" />
 	<div class="wrap inner">
 		<p class="label">Commercial</p>
 		<h1>Kit Out<br />Your Crew</h1>
-		<p>For charter, tour, fishing and marine operators.</p>
+		<p>For retailers, charters, tours, fishing and marine operators.</p>
 		<a class="btn light" href="#apply">Apply For An Account</a>
 	</div>
 </section>
@@ -35,7 +35,7 @@
 <section class="wrap apply" id="apply" aria-labelledby="apply-title">
 	<div>
 		<h2 id="apply-title">Apply</h2>
-		<p class="lede">We review applications within two business days. Approved operators sign in through <a href="/account">My Account</a>.</p>
+		<p class="lede">We review applications within two business days. Approved accounts sign in through <a href="/account">My Account</a>.</p>
 	</div>
 	<SimpleForm
 		endpoint="/api/operators/apply"
@@ -49,7 +49,7 @@
 			{ name: 'phone', label: 'Phone', type: 'tel', autocomplete: 'tel', half: true },
 			{
 				name: 'type',
-				label: 'Operation Type',
+				label: 'Business Type',
 				type: 'select',
 				required: true,
 				half: true,
@@ -58,10 +58,11 @@
 					['tour', 'Tour Operator'],
 					['sailing', 'Sailing School / Club'],
 					['marine', 'Marine Services'],
+					['retailer', 'Retailer / Stockist'],
 					['other', 'Other']
 				]
 			},
-			{ name: 'crew_size', label: 'Crew Size', half: true },
+			{ name: 'crew_size', label: 'Crew / Team Size', half: true },
 			{ name: 'website', label: 'Website', type: 'url', half: true },
 			{ name: 'message', label: 'What Do You Need?', type: 'textarea' }
 		]}

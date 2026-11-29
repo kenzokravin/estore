@@ -592,6 +592,7 @@ async fn settings_out(st: &AppState) -> AppResult<Value> {
         v[k] = fin[k].clone();
     }
     let ses = settings::sessions(&st.db).await?;
+    v["pause"] = json!(settings::pause(&st.db).await?);
     v["admin_session_days"] = json!(ses.admin_session_days);
     v["admin_idle_minutes"] = json!(ses.admin_idle_minutes);
     v["affiliate_default_discount"] = v["affiliate_defaults"]["buyer_discount_pct"].clone();
@@ -607,7 +608,7 @@ async fn get_settings(State(st): State<AppState>, a: AdminUser) -> AppResult<Jso
 async fn put_settings(State(st): State<AppState>, a: AdminUser, Json(mut body): Json<Map<String, Value>>) -> AppResult<Json<Value>> {
     a.require_super()?;
     a.require_step_up()?;
-    let allowed = ["socials", "abn", "shipping", "store", "affiliate_defaults", "welcome_code", "finance", "sessions"];
+    let allowed = ["socials", "abn", "shipping", "store", "affiliate_defaults", "welcome_code", "finance", "sessions", "pause"];
     // S21 session policy: flattened UI fields or the stored object.
     let sd = body.remove("admin_session_days");
     let si = body.remove("admin_idle_minutes");
@@ -629,6 +630,24 @@ async fn put_settings(State(st): State<AppState>, a: AdminUser, Json(mut body): 
             .filter(settings::Sessions::valid)
             .ok_or_else(|| AppError::bad("invalid_sessions", "Session length is 1–90 days; idle timeout 5–1440 minutes or off"))?;
         body.insert("sessions".into(), json!(parsed));
+    }
+    if let Some(p) = body.get("pause").cloned() {
+        let parsed: settings::Pause = serde_json::from_value(p)
+            .ok()
+            .filter(settings::Pause::valid)
+            .ok_or_else(|| AppError::bad("invalid_pause", "Pause needs a headline (up to 80 characters) and a message up to 600"))?;
+        body.insert("pause".into(), json!(parsed));
+    }
+    // Footer links: https on the platform's own host only (no javascript:/data: hrefs). The "#"
+    // placeholder (default until real accounts exist) and blanks are kept as "#".
+    if let Some(Value::Object(s)) = body.get("socials").cloned() {
+        let (placeholders, real): (Map<String, Value>, Map<String, Value>) =
+            s.into_iter().partition(|(_, v)| v.as_str().is_some_and(|t| t.trim().is_empty() || t.trim() == "#") || v.is_null());
+        let mut out = crate::socials::normalize(&Value::Object(real))?;
+        for (k, _) in placeholders {
+            out[k] = json!("#");
+        }
+        body.insert("socials".into(), out);
     }
     // Admin UI's flattened fields → stored shapes.
     if let Some(sh) = body.get("shipping").cloned() {

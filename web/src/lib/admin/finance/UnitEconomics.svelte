@@ -42,20 +42,22 @@
 	<div class="two">
 		<section class="a-card">
 			<h2>CAC by Channel</h2>
-			<table class="a-table">
-				<thead><tr><th>Channel<Info term="channel" /></th><th class="r">Spend</th><th class="r">New Customers<Info term="first_touch" /></th><th class="r">CAC<Info term="cac" /></th><th class="r">LTV : CAC<Info term="ltv_cac" /></th></tr></thead>
-				<tbody>
-					{#each u.cac_by_channel as c (c.channel)}
-						<tr>
-							<td>{c.channel}</td>
-							<td class="r mono">{aud(c.spend_aud)}</td>
-							<td class="r mono">{num(c.new_customers)}</td>
-							<td class="r mono">{c.spend_aud ? aud(c.cac_aud) : '—'}</td>
-							<td class="r mono" class:down={c.ltv_cac != null && c.ltv_cac < 3}>{c.ltv_cac == null ? '∞' : `${c.ltv_cac.toFixed(1)}×`}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<div class="a-scroll">
+				<table class="a-table">
+					<thead><tr><th>Channel<Info term="channel" /></th><th class="r">Spend</th><th class="r">New Customers<Info term="first_touch" /></th><th class="r">CAC<Info term="cac" /></th><th class="r">LTV : CAC<Info term="ltv_cac" /></th></tr></thead>
+					<tbody>
+						{#each u.cac_by_channel as c (c.channel)}
+							<tr>
+								<td>{c.channel}</td>
+								<td class="r mono">{aud(c.spend_aud)}</td>
+								<td class="r mono">{num(c.new_customers)}</td>
+								<td class="r mono">{c.spend_aud ? aud(c.cac_aud) : '—'}</td>
+								<td class="r mono" class:down={c.ltv_cac != null && c.ltv_cac < 3}>{c.ltv_cac == null ? '∞' : `${c.ltv_cac.toFixed(1)}×`}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 			<p class="fn">CAC = expenses tagged to a channel ÷ new customers whose first touch was that channel. Below 3× is flagged.</p>
 		</section>
 		<section class="a-card">

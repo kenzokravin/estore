@@ -8,9 +8,9 @@
 
 <Seo title="Collections" description="Shop Southstar by collection: fishing, sailing, swim and gear." />
 
-<PageHead kicker="Shop" title="Collections" />
+<PageHead wide kicker="Shop" title="Collections" />
 
-<ul class="wrap cols">
+<ul class="wrap wide cols">
 	{#each data.collections as c, i (c.slug)}
 		<li>
 			<a href="/collections/{c.slug}" class="col">
@@ -30,10 +30,22 @@
 <style>
 	.cols {
 		list-style: none;
-		margin: 0;
+		/* block margins only: `margin: 0` here used to cancel .wrap's auto inline margins (grid stuck left) */
+		margin-block: 0;
+		padding-bottom: clamp(48px, 6vw, 96px);
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 16px;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 32px 16px;
+	}
+	@media (min-width: 1800px) {
+		.cols {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+	}
+	@media (max-width: 1023px) {
+		.cols {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 	.media {
 		aspect-ratio: 4 / 3;
@@ -54,7 +66,7 @@
 	}
 	.meta h2 {
 		flex: 1;
-		font-size: clamp(24px, 3vw, 40px);
+		font-size: clamp(22px, 2.2vw, 34px);
 	}
 	.meta :global(svg) {
 		transition: transform var(--dur) var(--ease);

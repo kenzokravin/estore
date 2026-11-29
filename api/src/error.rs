@@ -24,6 +24,9 @@ pub enum AppError {
     Conflict(&'static str, String),
     #[error("too many requests")]
     TooMany,
+    /// 503 — e.g. the store is paused (PLAN 66).
+    #[error("{1}")]
+    Unavailable(&'static str, String),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
     #[error(transparent)]
@@ -51,6 +54,7 @@ impl IntoResponse for AppError {
             AppError::BadRequest(c, m) => (StatusCode::BAD_REQUEST, *c, m.clone()),
             AppError::Unprocessable(c, m) => (StatusCode::UNPROCESSABLE_ENTITY, *c, m.clone()),
             AppError::Conflict(c, m) => (StatusCode::CONFLICT, *c, m.clone()),
+            AppError::Unavailable(c, m) => (StatusCode::SERVICE_UNAVAILABLE, *c, m.clone()),
             AppError::TooMany => {
                 (StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many attempts, try again shortly".into())
             }

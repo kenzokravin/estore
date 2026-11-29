@@ -184,14 +184,16 @@
 			<div class="result" role="status">
 				{#if imp.errors.length}
 					<p class="notice err">{imp.errors.length} row{imp.errors.length === 1 ? '' : 's'} need fixing — nothing was saved.</p>
-					<table class="a-table">
-						<thead><tr><th class="r">Line</th><th>SKU</th><th>Problem</th></tr></thead>
-						<tbody>
-							{#each imp.errors.slice(0, 50) as e (e.line + (e.sku ?? '') + e.message)}
-								<tr><td class="r mono">{e.line}</td><td class="mono">{e.sku ?? '—'}</td><td>{e.message}</td></tr>
-							{/each}
-						</tbody>
-					</table>
+					<div class="a-scroll">
+						<table class="a-table">
+							<thead><tr><th class="r">Line</th><th>SKU</th><th>Problem</th></tr></thead>
+							<tbody>
+								{#each imp.errors.slice(0, 50) as e (e.line + (e.sku ?? '') + e.message)}
+									<tr><td class="r mono">{e.line}</td><td class="mono">{e.sku ?? '—'}</td><td>{e.message}</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 				{:else if imp.dry_run}
 					<p>{num(imp.would_update ?? 0)} variant{imp.would_update === 1 ? '' : 's'} will change · {num(imp.unchanged)} unchanged.</p>
 					{#if imp.changes.length}

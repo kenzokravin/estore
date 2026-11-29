@@ -89,25 +89,27 @@
 		</form>
 	{/if}
 
-	<table class="a-table">
-		<thead><tr><th>Title</th><th>Slug</th><th>Google Category<Info term="google_category" /></th><th class="r">Products</th><th></th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				<tr>
-					<td>{r.title}</td>
-					<td class="mono">/collections/{r.slug}</td>
-					<td>{categoryLabel(r.google_category)}</td>
-					<td class="r mono">{r.products}</td>
-					<td class="r">
-						<button class="btn ghost a-btn" onclick={() => (editing = { ...r })}>Edit</button>
-						<button class="btn ghost a-btn" onclick={() => del(r)}>Delete</button>
-					</td>
-				</tr>
-			{:else}
-				<tr><td colspan="5" class="a-empty">No collections.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Title</th><th>Slug</th><th>Google Category<Info term="google_category" /></th><th class="r">Products</th><th></th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					<tr>
+						<td>{r.title}</td>
+						<td class="mono">/collections/{r.slug}</td>
+						<td>{categoryLabel(r.google_category)}</td>
+						<td class="r mono">{r.products}</td>
+						<td class="r">
+							<button class="btn ghost a-btn" onclick={() => (editing = { ...r })}>Edit</button>
+							<button class="btn ghost a-btn" onclick={() => del(r)}>Delete</button>
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="5" class="a-empty">No collections.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 <style>

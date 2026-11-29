@@ -41,6 +41,8 @@ pub struct CatalogQ {
     pub collection: Option<String>,
     pub size: Option<String>,
     pub colour: Option<String>,
+    /// mens, womens, unisex, kids (comma separated; unisex also matches mens/womens).
+    pub gender: Option<String>,
     pub in_stock: Option<bool>,
     pub on_sale: Option<bool>,
     /// Request-currency minor units.
@@ -84,6 +86,7 @@ pub async fn search(st: &AppState, q: &CatalogQ, currency: &str, limit: i64, off
         featured: None,
         sizes: public::csv(q.size.as_deref()),
         colours: public::csv(q.colour.as_deref()),
+        genders: public::genders(q.gender.as_deref()),
         in_stock: q.in_stock,
         on_sale: q.on_sale,
         price_min_aud: q.price_min.filter(|v| *v > 0).map(|v| fx.to_aud(v, currency)),
@@ -220,8 +223,8 @@ pub fn item_json(cx: &Ctx, b: &Built) -> Value {
         "product_type": b.product_type,
         "collections": p.collections,
         "condition": "new",
-        "age_group": b.apparel.then_some("adult"),
-        "gender": b.apparel.then_some("unisex"),
+        "age_group": b.apparel.then_some(google_age_group(p.gender.as_deref())),
+        "gender": b.apparel.then_some(google_gender(p.gender.as_deref())),
         "size_system": b.apparel.then_some("AU"),
         "material": b.material,
         "specs": p.specs,
@@ -346,6 +349,20 @@ pub async fn collections_json(State(st): State<AppState>) -> AppResult<Json<Valu
 
 // ── Google Merchant XML ─────────────────────────────────────────
 
+/// Google Merchant `gender` from the product's gender (PLAN 63); unset → unisex.
+fn google_gender(g: Option<&str>) -> &'static str {
+    match g {
+        Some("mens") => "male",
+        Some("womens") => "female",
+        _ => "unisex",
+    }
+}
+
+/// Google Merchant `age_group`: kids products are `kids`, everything else `adult`.
+fn google_age_group(g: Option<&str>) -> &'static str {
+    if g == Some("kids") { "kids" } else { "adult" }
+}
+
 fn x(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -444,8 +461,8 @@ pub fn feed_xml_body(cx: &Ctx, built: &[Built]) -> String {
                 tag("material", m);
             }
             if b.apparel {
-                tag("age_group", "adult");
-                tag("gender", "unisex");
+                tag("age_group", google_age_group(p.gender.as_deref()));
+                tag("gender", google_gender(p.gender.as_deref()));
                 tag("size_system", "AU");
             }
             if let Some(w) = v.weight_g {

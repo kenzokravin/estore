@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import type { AuditEntry } from '$lib/types';
 	import { qs } from './api';
 	import { load } from './mock';
@@ -35,7 +36,7 @@
 				<li>
 					<button type="button" onclick={() => (open = open === a.id ? null : a.id)} aria-expanded={open === a.id}>
 						<span class="act">{a.action}</span>
-						<span class="who">{a.actor_email ?? a.actor_type} · {new Date(a.at).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })}</span>
+						<span class="who">{a.actor_email ?? a.actor_type} · {dt(a.at)}</span>
 					</button>
 					{#if open === a.id}<div class="d"><JsonDiff before={a.before} after={a.after} /></div>{/if}
 				</li>

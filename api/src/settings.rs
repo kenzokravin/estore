@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 pub async fn get(db: &PgPool, key: &str) -> AppResult<Option<Value>> {
     let row: Option<(Value,)> = sqlx::query_as("SELECT value FROM settings WHERE key = $1")
@@ -92,7 +92,49 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("welcome_code", json!("WELCOME10")),
         ("finance", serde_json::to_value(Finance::default()).unwrap_or_default()),
         ("sessions", serde_json::to_value(Sessions::default()).unwrap_or_default()),
+        ("pause", serde_json::to_value(Pause::default()).unwrap_or_default()),
     ]
+}
+
+/// Store pause (PLAN 66): the storefront shows a holding page (statement + newsletter signup) and
+/// every purchase path refuses with 503 `store_paused`. Admins still see the real site.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pause {
+    pub enabled: bool,
+    pub headline: String,
+    pub message: String,
+    pub newsletter: bool,
+}
+
+impl Default for Pause {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            headline: "Back Soon".into(),
+            message: "We're getting the next drop ready. Join the list to hear first when we reopen.".into(),
+            newsletter: true,
+        }
+    }
+}
+
+impl Pause {
+    pub fn valid(&self) -> bool {
+        let ok = |s: &str, max: usize| s.chars().count() <= max && !s.chars().any(|c| c.is_control() && c != '\n');
+        !self.headline.trim().is_empty() && ok(&self.headline, 80) && ok(&self.message, 600)
+    }
+}
+
+pub async fn pause(db: &PgPool) -> AppResult<Pause> {
+    Ok(get(db, "pause").await?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+}
+
+/// Purchase paths call this first.
+pub async fn ensure_open(db: &PgPool) -> AppResult<()> {
+    if pause(db).await?.enabled {
+        return Err(AppError::Unavailable("store_paused", "The store is paused right now — orders are closed. Please check back soon.".into()));
+    }
+    Ok(())
 }
 
 /// Session policy (SECURITY.md S21). Stored under key `sessions`; read on every admin request, so

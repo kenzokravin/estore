@@ -70,30 +70,32 @@
 	</div>
 	{#if err}<p class="notice err" role="alert">{err}</p>{/if}
 	{#if msg}<p class="notice ok" role="status">{msg}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th>Requested</th><th class="r">Amount</th><th>Status</th><th></th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				{@const locked = r.needs_approval && !owner}
-				<tr class:thin={r.needs_approval}>
-					<td class="mono"><a href="/admin/orders/{r.order_id}">#{r.order_number}</a></td>
-					<td>{r.customer_email}{#if r.repeat_flag}<br /><span class="flag thin">Repeat refunds</span>{/if}</td>
-					<td>{r.reason}</td>
-					<td class="mono">{dt(r.requested_at)}<br /><span class="label">{r.requested_by}</span></td>
-					<td class="r mono">{aud(r.amount_aud)}</td>
-					<td><span class="pill" class:on={r.status === 'processed'}>{r.status}</span>{#if r.needs_approval}<br /><span class="label">Superadmin approval</span>{/if}</td>
-					<td class="r nowrap">
-						{#if r.status === 'pending'}
-							<button class="btn a-btn" disabled={locked} title={locked ? 'Needs superadmin approval' : ''} onclick={() => approve(r)}>Approve</button>
-							<button class="btn ghost a-btn" onclick={() => (rejecting = r)}>Reject</button>
-						{/if}
-					</td>
-				</tr>
-			{:else}
-				<tr><td colspan="7" class="a-empty">Nothing here.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th>Requested</th><th class="r">Amount</th><th>Status</th><th></th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					{@const locked = r.needs_approval && !owner}
+					<tr class:thin={r.needs_approval}>
+						<td class="mono"><a href="/admin/orders/{r.order_id}">#{r.order_number}</a></td>
+						<td>{r.customer_email}{#if r.repeat_flag}<br /><span class="flag thin">Repeat refunds</span>{/if}</td>
+						<td>{r.reason}</td>
+						<td class="mono">{dt(r.requested_at)}<br /><span class="label">{r.requested_by}</span></td>
+						<td class="r mono">{aud(r.amount_aud)}</td>
+						<td><span class="pill" class:on={r.status === 'processed'}>{r.status}</span>{#if r.needs_approval}<br /><span class="label">Superadmin approval</span>{/if}</td>
+						<td class="r nowrap">
+							{#if r.status === 'pending'}
+								<button class="btn a-btn" disabled={locked} title={locked ? 'Needs superadmin approval' : ''} onclick={() => approve(r)}>Approve</button>
+								<button class="btn ghost a-btn" onclick={() => (rejecting = r)}>Reject</button>
+							{/if}
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="7" class="a-empty">Nothing here.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 {#if rejecting}

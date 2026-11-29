@@ -50,6 +50,16 @@ fn opt(key: &str) -> Option<String> {
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let site_url = opt("PUBLIC_SITE_URL").unwrap_or_else(|| "http://localhost:5173".into());
+        // Production (https) must not fall back to generated/derived keys (sessions, tracking links,
+        // agent secrets at rest would silently break or be weaker).
+        if site_url.starts_with("https://") {
+            if opt("SESSION_SECRET").is_none_or(|s| s.len() < 16) {
+                anyhow::bail!("SESSION_SECRET (16+ chars) is required when PUBLIC_SITE_URL is https");
+            }
+            if opt("AGENT_SECRET_KEY").is_none() {
+                anyhow::bail!("AGENT_SECRET_KEY (64 hex chars) is required when PUBLIC_SITE_URL is https");
+            }
+        }
         let s3 = match (opt("S3_ENDPOINT"), opt("S3_ACCESS_KEY"), opt("S3_SECRET_KEY")) {
             (Some(endpoint), Some(access_key), Some(secret_key)) => Some(S3Config {
                 endpoint,

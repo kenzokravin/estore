@@ -25,6 +25,7 @@ export const NAV: NavGroup[] = [
 		items: [
 			{ href: '/admin/products', label: 'Products', icon: 'shirt' },
 			{ href: '/admin/collections', label: 'Collections', icon: 'stack' },
+			{ href: '/admin/shop-categories', label: 'Shop Categories', icon: 'grid' },
 			{ href: '/admin/size-charts', label: 'Size Charts', icon: 'ruler' },
 			{ href: '/admin/inventory', label: 'Inventory', icon: 'box' }
 		]
@@ -36,6 +37,7 @@ export const NAV: NavGroup[] = [
 		items: [
 			{ href: '/admin/sales', label: 'Sales', icon: 'percent' },
 			{ href: '/admin/discounts', label: 'Discounts', icon: 'ticket' },
+			{ href: '/admin/banners', label: 'Banners', icon: 'megaphone' },
 			{ href: '/admin/newsletter', label: 'Newsletter', icon: 'mail' },
 			{ href: '/admin/subscribers', label: 'Subscribers', icon: 'users' },
 			{ href: '/admin/journal', label: 'Journal', icon: 'pen' },

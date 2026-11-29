@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
@@ -62,28 +63,30 @@
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 
-	<table class="a-table">
-		<thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Entity</th><th>IP</th><th></th></tr></thead>
-		<tbody>
-			{#each items as a (a.id)}
-				<tr class="click" onclick={() => (open = open === a.id ? null : a.id)} aria-expanded={open === a.id}>
-					<td class="mono">{new Date(a.at).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'medium' })}</td>
-					<td>{a.actor_email ?? a.actor_type}</td>
-					<td class="mono">{a.action}</td>
-					<td class="mono">
-						{#if link(a)}<a href={link(a)} onclick={(e) => e.stopPropagation()}>{a.entity_type}:{a.entity_id}</a>{:else}{a.entity_type}:{a.entity_id}{/if}
-					</td>
-					<td class="mono">{a.ip ?? '—'}</td>
-					<td class="r mono">{open === a.id ? '−' : '+'}</td>
-				</tr>
-				{#if open === a.id}
-					<tr class="exp"><td colspan="6"><JsonDiff before={a.before} after={a.after} /></td></tr>
-				{/if}
-			{:else}
-				<tr><td colspan="6" class="a-empty">No entries match.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Entity</th><th>IP</th><th></th></tr></thead>
+			<tbody>
+				{#each items as a (a.id)}
+					<tr class="click" onclick={() => (open = open === a.id ? null : a.id)} aria-expanded={open === a.id}>
+						<td class="mono">{dt(a.at, true)}</td>
+						<td>{a.actor_email ?? a.actor_type}</td>
+						<td class="mono">{a.action}</td>
+						<td class="mono">
+							{#if link(a)}<a href={link(a)} onclick={(e) => e.stopPropagation()}>{a.entity_type}:{a.entity_id}</a>{:else}{a.entity_type}:{a.entity_id}{/if}
+						</td>
+						<td class="mono">{a.ip ?? '—'}</td>
+						<td class="r mono">{open === a.id ? '−' : '+'}</td>
+					</tr>
+					{#if open === a.id}
+						<tr class="exp"><td colspan="6"><JsonDiff before={a.before} after={a.after} /></td></tr>
+					{/if}
+				{:else}
+					<tr><td colspan="6" class="a-empty">No entries match.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 
 	<div class="a-pager">
 		<button class="btn ghost a-btn" disabled={pg <= 1} onclick={() => pg--}>Prev</button>

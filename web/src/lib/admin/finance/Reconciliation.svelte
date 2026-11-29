@@ -51,53 +51,57 @@
 	</div>
 	<section class="a-card">
 		<h2>Orders ⇄ Charges<Info term="reconciliation" /></h2>
-		<table class="a-table">
-			<thead><tr><th>Issue</th><th>Order</th><th>Charge</th><th class="r">Order Amt</th><th class="r">Charge Amt</th><th>When</th></tr></thead>
-			<tbody>
-				{#each r.issues as i, k (k)}
-					<tr class="thin">
-						<td>{LABEL[i.kind]}</td>
-						<td class="mono">{#if i.order_number}<a href="/admin/orders/{i.order_number}">#{i.order_number}</a>{:else}—{/if}</td>
-						<td class="mono">{i.charge_id ?? '—'}</td>
-						<td class="r mono">{aud(i.order_aud)}</td>
-						<td class="r mono">{aud(i.charge_aud)}</td>
-						<td class="mono">{dt(i.at)}</td>
-					</tr>
-				{:else}
-					<tr><td colspan="6" class="a-empty">Everything reconciles.</td></tr>
-				{/each}
-			</tbody>
-		</table>
+		<div class="a-scroll">
+			<table class="a-table">
+				<thead><tr><th>Issue</th><th>Order</th><th>Charge</th><th class="r">Order Amt</th><th class="r">Charge Amt</th><th>When</th></tr></thead>
+				<tbody>
+					{#each r.issues as i, k (k)}
+						<tr class="thin">
+							<td>{LABEL[i.kind]}</td>
+							<td class="mono">{#if i.order_number}<a href="/admin/orders/{i.order_number}">#{i.order_number}</a>{:else}—{/if}</td>
+							<td class="mono">{i.charge_id ?? '—'}</td>
+							<td class="r mono">{aud(i.order_aud)}</td>
+							<td class="r mono">{aud(i.charge_aud)}</td>
+							<td class="mono">{dt(i.at)}</td>
+						</tr>
+					{:else}
+						<tr><td colspan="6" class="a-empty">Everything reconciles.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	</section>
 	<section class="a-card" style="margin-top:20px">
 		<h2>Payouts<Info term="payout" /></h2>
-		<table class="a-table">
-			<thead><tr><th>Payout</th><th>Arrival</th><th>Status</th><th class="r">Txns</th><th class="r">Amount</th><th></th></tr></thead>
-			<tbody>
-				{#each r.payouts as p (p.id)}
-					<tr class="click" onclick={() => drill(p.id)} aria-expanded={open === p.id}>
-						<td class="mono">{p.id}</td><td class="mono">{date(p.arrival_date)}</td><td><span class="pill">{p.status}</span></td><td class="r mono">{p.txn_count}</td><td class="r mono">{aud(p.amount_aud)}</td><td class="r mono">{open === p.id ? '−' : '+'}</td>
-					</tr>
-					{#if open === p.id}
-						<tr>
-							<td colspan="6" class="drill">
-								{#if payout}
-									<table class="a-table">
-										<thead><tr><th>Txn<Info term="balance_txn" /></th><th>Type</th><th>Order</th><th class="r">Gross</th><th class="r">Fee</th><th class="r">Net</th></tr></thead>
-										<tbody>
-											{#each payout.txns as t (t.id)}
-												<tr><td class="mono">{t.id}</td><td>{t.type}</td><td class="mono">{t.order_number ? `#${t.order_number}` : '—'}</td><td class="r mono">{aud(t.amount_aud)}</td><td class="r mono">{aud(t.fee_aud)}</td><td class="r mono">{aud(t.net_aud)}</td></tr>
-											{/each}
-										</tbody>
-										<tfoot><tr><td colspan="5" class="r">Net Total</td><td class="r mono">{aud(payout.txns.reduce((s, t) => s + t.net_aud, 0))}</td></tr></tfoot>
-									</table>
-								{:else}<p class="label">Loading…</p>{/if}
-							</td>
+		<div class="a-scroll">
+			<table class="a-table">
+				<thead><tr><th>Payout</th><th>Arrival</th><th>Status</th><th class="r">Txns</th><th class="r">Amount</th><th></th></tr></thead>
+				<tbody>
+					{#each r.payouts as p (p.id)}
+						<tr class="click" onclick={() => drill(p.id)} aria-expanded={open === p.id}>
+							<td class="mono">{p.id}</td><td class="mono">{date(p.arrival_date)}</td><td><span class="pill">{p.status}</span></td><td class="r mono">{p.txn_count}</td><td class="r mono">{aud(p.amount_aud)}</td><td class="r mono">{open === p.id ? '−' : '+'}</td>
 						</tr>
-					{/if}
-				{/each}
-			</tbody>
-		</table>
+						{#if open === p.id}
+							<tr>
+								<td colspan="6" class="drill">
+									{#if payout}
+										<table class="a-table">
+											<thead><tr><th>Txn<Info term="balance_txn" /></th><th>Type</th><th>Order</th><th class="r">Gross</th><th class="r">Fee</th><th class="r">Net</th></tr></thead>
+											<tbody>
+												{#each payout.txns as t (t.id)}
+													<tr><td class="mono">{t.id}</td><td>{t.type}</td><td class="mono">{t.order_number ? `#${t.order_number}` : '—'}</td><td class="r mono">{aud(t.amount_aud)}</td><td class="r mono">{aud(t.fee_aud)}</td><td class="r mono">{aud(t.net_aud)}</td></tr>
+												{/each}
+											</tbody>
+											<tfoot><tr><td colspan="5" class="r">Net Total</td><td class="r mono">{aud(payout.txns.reduce((s, t) => s + t.net_aud, 0))}</td></tr></tfoot>
+										</table>
+									{:else}<p class="label">Loading…</p>{/if}
+								</td>
+							</tr>
+						{/if}
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	</section>
 {/if}
 

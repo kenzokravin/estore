@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import Icon from '$lib/admin/Icon.svelte';
 	import { adm } from '$lib/admin/api';
@@ -112,7 +113,7 @@
 		if (a < 86400) return rtf.format(Math.round(s / 3600), 'hour');
 		return rtf.format(Math.round(s / 86400), 'day');
 	}
-	const abs = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', dateStyle: 'medium', timeStyle: 'short' }) : '');
+	const abs = (iso: string | null) => (iso ? dt(iso) : '');
 	const initial = (u: U) => (u.name || u.email).slice(0, 1).toUpperCase();
 </script>
 

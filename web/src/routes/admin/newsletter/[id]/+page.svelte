@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -103,7 +104,7 @@
 			return;
 		}
 		const when = sendAt ? new Date(sendAt) : null;
-		if (!confirm(when ? `Schedule to “${c.segment}” for ${when.toLocaleString('en-AU')}?` : `Send now to “${c.segment}”? This can’t be undone.`)) return;
+		if (!confirm(when ? `Schedule to “${c.segment}” for ${dt(when.toISOString())}?` : `Send now to “${c.segment}”? This can’t be undone.`)) return;
 		const cid = await save();
 		if (!cid) return;
 		try {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import { goto } from '$app/navigation';
 	import Info from '$lib/admin/Info.svelte';
 	import { load } from '$lib/admin/mock';
@@ -72,27 +73,29 @@
 
 	{#if err}<p class="notice err" role="alert">{err}</p>{/if}
 	{#if note}<p class="notice ok" role="status">{note}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Title</th><th>Status</th><th>Publish Date</th><th class="r">Actions</th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				<tr class="click" onclick={() => goto(`/admin/journal/${r.id}`)}>
-					<td><a href="/admin/journal/{r.id}">{r.title}</a></td>
-					<td><span class="pill {r.status}">{r.status}</span></td>
-					<td class="mono">{r.published_at ? new Date(r.published_at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
-					<td class="r">
-						{#if r.status === 'archived'}
-							<button class="btn ghost a-btn sm" disabled={busy === r.id} onclick={(e) => toggle(r, e)}>Unarchive</button>
-						{:else if live(r)}
-							<button class="btn ghost a-btn sm" disabled={busy === r.id} onclick={(e) => toggle(r, e)}>Archive</button>
-						{/if}
-					</td>
-				</tr>
-			{:else}
-				<tr><td colspan="4" class="a-empty">{status || q ? 'No posts match.' : 'No posts yet.'}</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Title</th><th>Status</th><th>Publish Date</th><th class="r">Actions</th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					<tr class="click" onclick={() => goto(`/admin/journal/${r.id}`)}>
+						<td><a href="/admin/journal/{r.id}">{r.title}</a></td>
+						<td><span class="pill {r.status}">{r.status}</span></td>
+						<td class="mono">{dt(r.published_at)}</td>
+						<td class="r">
+							{#if r.status === 'archived'}
+								<button class="btn ghost a-btn sm" disabled={busy === r.id} onclick={(e) => toggle(r, e)}>Unarchive</button>
+							{:else if live(r)}
+								<button class="btn ghost a-btn sm" disabled={busy === r.id} onclick={(e) => toggle(r, e)}>Archive</button>
+							{/if}
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="4" class="a-empty">{status || q ? 'No posts match.' : 'No posts yet.'}</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 <style>

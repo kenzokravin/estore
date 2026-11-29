@@ -19,7 +19,7 @@
 		</section>
 		<section class="a-card">
 			<h2>Session<Info term="session" /></h2>
-			<p class="mono">{data.me?.email}</p>
+			<p class="mono email">{data.me?.email}</p>
 			<p class="hint">Admin sessions last a rolling 30 days by default; sensitive actions ask for a fresh authenticator code every 12 hours. Recent sign-ins are in Logins (superadmin).</p>
 		</section>
 	</div>
@@ -28,6 +28,9 @@
 <style>
 	p {
 		margin: 0;
+	}
+	.email {
+		overflow-wrap: anywhere; /* long addresses wrap instead of widening the card */
 	}
 	.hint {
 		font-size: 13px;

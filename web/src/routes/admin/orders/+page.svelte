@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
@@ -36,24 +37,26 @@
 		</label>
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Channel<Info term="channel" /></th><th>Status</th><th>Risk<Info term="radar" /></th><th class="r">Total</th></tr></thead>
-		<tbody>
-			{#each rows as r (r.id)}
-				<tr class="click" onclick={() => goto(`/admin/orders/${r.id}`)}>
-					<td class="mono"><a href="/admin/orders/{r.id}">#{r.number}</a></td>
-					<td class="mono">{new Date(r.placed_at).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })}</td>
-					<td>{r.email}</td>
-					<td>{r.channel}</td>
-					<td><span class="pill {r.status}">{r.status}</span></td>
-					<td>{#if r.radar_risk_level && r.radar_risk_level !== 'normal'}<span class="risk {r.radar_risk_level}">{r.radar_risk_level}</span>{:else}<span class="label">—</span>{/if}</td>
-					<td class="r mono">{r.total.formatted}</td>
-				</tr>
-			{:else}
-				<tr><td colspan="7" class="a-empty">No orders.</td></tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Channel<Info term="channel" /></th><th>Status</th><th>Risk<Info term="radar" /></th><th class="r">Total</th></tr></thead>
+			<tbody>
+				{#each rows as r (r.id)}
+					<tr class="click" onclick={() => goto(`/admin/orders/${r.id}`)}>
+						<td class="mono"><a href="/admin/orders/{r.id}">#{r.number}</a></td>
+						<td class="mono">{dt(r.placed_at)}</td>
+						<td>{r.email}</td>
+						<td>{r.channel}</td>
+						<td><span class="pill {r.status}">{r.status}</span></td>
+						<td>{#if r.radar_risk_level && r.radar_risk_level !== 'normal'}<span class="risk {r.radar_risk_level}">{r.radar_risk_level}</span>{:else}<span class="label">—</span>{/if}</td>
+						<td class="r mono">{r.total.formatted}</td>
+					</tr>
+				{:else}
+					<tr><td colspan="7" class="a-empty">No orders.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 	<div class="a-pager">
 		<button class="btn ghost a-btn" disabled={pg <= 1} onclick={() => pg--}>Prev</button>
 		<span>Page {pg}</span>

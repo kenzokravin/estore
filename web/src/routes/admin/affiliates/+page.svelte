@@ -181,12 +181,14 @@
 					{#if open === a.id}
 						<tr>
 							<td colspan="13" class="drill">
-								<table class="a-table">
-									<thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Commission</th></tr></thead>
-									<tbody>
-										{#each coms as c (c.order_number)}<tr><td class="mono">#{c.order_number}</td><td class="mono">{date(c.at)}</td><td><span class="pill" class:on={c.status === 'paid'} class:off={c.status === 'reversed'}>{c.status}</span></td><td class="r mono">{aud(c.amount_aud)}</td></tr>{/each}
-									</tbody>
-								</table>
+								<div class="a-scroll">
+									<table class="a-table">
+										<thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="r">Commission</th></tr></thead>
+										<tbody>
+											{#each coms as c (c.order_number)}<tr><td class="mono">#{c.order_number}</td><td class="mono">{date(c.at)}</td><td><span class="pill" class:on={c.status === 'paid'} class:off={c.status === 'reversed'}>{c.status}</span></td><td class="r mono">{aud(c.amount_aud)}</td></tr>{/each}
+										</tbody>
+									</table>
+								</div>
 							</td>
 						</tr>
 					{/if}

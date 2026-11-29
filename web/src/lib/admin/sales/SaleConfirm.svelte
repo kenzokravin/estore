@@ -64,20 +64,22 @@
 	{#if flagged.length}
 		<div class="a-card">
 			<h2>Flagged Variants ({flagged.length})</h2>
-			<table class="a-table">
-				<thead><tr><th>Variant</th><th class="r">Sale Price</th><th class="r">Landed<Info term="landed_cost" /></th><th class="r">Margin</th><th>Flag</th></tr></thead>
-				<tbody>
-					{#each flagged as r (r.variant_id)}
-						<tr class={r.flag}>
-							<td>{r.product_title} — {r.variant_label} <span class="mono label">{r.sku}</span></td>
-							<td class="r mono">{aud(r.sale_price_aud)}</td>
-							<td class="r mono">{aud(r.landed_cost_aud)}</td>
-							<td class="r mono">{aud(r.margin_aud)}</td>
-							<td><span class="flag {r.flag}">{r.flag}</span></td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<div class="a-scroll">
+				<table class="a-table">
+					<thead><tr><th>Variant</th><th class="r">Sale Price</th><th class="r">Landed<Info term="landed_cost" /></th><th class="r">Margin</th><th>Flag</th></tr></thead>
+					<tbody>
+						{#each flagged as r (r.variant_id)}
+							<tr class={r.flag}>
+								<td>{r.product_title} — {r.variant_label} <span class="mono label">{r.sku}</span></td>
+								<td class="r mono">{aud(r.sale_price_aud)}</td>
+								<td class="r mono">{aud(r.landed_cost_aud)}</td>
+								<td class="r mono">{aud(r.margin_aud)}</td>
+								<td><span class="flag {r.flag}">{r.flag}</span></td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 

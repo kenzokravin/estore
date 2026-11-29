@@ -287,6 +287,7 @@ fn valid_key(k: &str) -> bool {
 
 /// POST /api/operator/reorder/confirm. `role` is the caller's org role (any member may buy, PLAN 52).
 pub async fn confirm(st: &AppState, c: &Customer, org: Uuid, b: ConfirmIn) -> AppResult<Value> {
+    crate::settings::ensure_open(&st.db).await?;
     let ctx = c.ctx();
     payment_methods::assert_not_agent(&ctx)?;
     if !valid_key(&b.idempotency_key) {

@@ -82,33 +82,37 @@
 				<section class="a-card">
 					<h2>Contract Prices (AUD inc GST)<Info term="contract_price" /></h2>
 					<p class="hint">Blank = org-wide % discount applies. Operators always pay the lowest of contract price, % discount, or a live sale.</p>
-					<table class="a-table">
-						<thead><tr><th>Variant</th><th class="r">Base</th><th class="r">Contract</th><th class="r">Effective</th></tr></thead>
-						<tbody>
-							{#each o.prices as p (p.variant_id)}
-								<tr>
-									<td>{p.label}<br /><span class="mono label">{p.sku}</span></td>
-									<td class="r mono">{aud(p.base_aud)}</td>
-									<td class="r"><input class="cell n" inputmode="decimal" placeholder="—" value={dollars(p.contract_aud)} onchange={(e) => (p.contract_aud = cents(e.currentTarget.value))} aria-label="Contract price {p.sku}" /></td>
-									<td class="r mono">{aud(effective(p))}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
+					<div class="a-scroll">
+						<table class="a-table">
+							<thead><tr><th>Variant</th><th class="r">Base</th><th class="r">Contract</th><th class="r">Effective</th></tr></thead>
+							<tbody>
+								{#each o.prices as p (p.variant_id)}
+									<tr>
+										<td>{p.label}<br /><span class="mono label">{p.sku}</span></td>
+										<td class="r mono">{aud(p.base_aud)}</td>
+										<td class="r"><input class="cell n" inputmode="decimal" placeholder="—" value={dollars(p.contract_aud)} onchange={(e) => (p.contract_aud = cents(e.currentTarget.value))} aria-label="Contract price {p.sku}" /></td>
+										<td class="r mono">{aud(effective(p))}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 				</section>
 				<section class="a-card">
 					<h2>Members</h2>
-					<table class="a-table">
-						<tbody>
-							{#each o.members as m (m.id)}
-								<tr>
-									<td>{m.name}<br /><span class="mono label">{m.email}</span></td>
-									<td><select class="cell" bind:value={m.role}><option value="org_admin">Org Admin</option><option value="buyer">Buyer</option></select></td>
-									<td class="r"><button class="btn ghost a-btn" onclick={() => removeMember(m.id)}>Remove</button></td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
+					<div class="a-scroll">
+						<table class="a-table">
+							<tbody>
+								{#each o.members as m (m.id)}
+									<tr>
+										<td>{m.name}<br /><span class="mono label">{m.email}</span></td>
+										<td><select class="cell" bind:value={m.role}><option value="org_admin">Org Admin</option><option value="buyer">Buyer</option></select></td>
+										<td class="r"><button class="btn ghost a-btn" onclick={() => removeMember(m.id)}>Remove</button></td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 					<form class="add" onsubmit={(e) => (e.preventDefault(), addMember())}>
 						<input class="input" type="email" required placeholder="email@business.com" bind:value={newEmail} />
 						<select class="input" bind:value={newRole}><option value="buyer">Buyer</option><option value="org_admin">Org Admin</option></select>

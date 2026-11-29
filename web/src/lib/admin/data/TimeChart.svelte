@@ -275,24 +275,26 @@
 	{#if hover !== null}
 		<div class="tip" class:flip={tipFlip} class:wide={narrow} style={narrow ? '' : `left:${tipLeft}px`} role="presentation">
 			<p class="tt">{fmtBucket(labels[hover], grain, true)}{#if compareLabels[hover]}<span class="vs">vs {fmtBucket(compareLabels[hover], grain, true)}</span>{/if}</p>
-			<table>
-				<tbody>
-					{#each solid as s (s.id)}
-						{@const cmp = dashed.find((d) => d.of === s.id)}
-						{@const cur = s.values[hover] ?? 0}
-						{@const prev = cmp?.values[hover]}
-						{@const d = delta(cur, prev)}
-						<tr>
-							<td><span class="sw" style="background:{s.color}"></span>{s.label}</td>
-							<td class="v">{fmtValue(cur, s.unit)}</td>
-							{#if cmp}
-								<td class="p">{prev === undefined ? '—' : fmtValue(prev, s.unit)}</td>
-								<td class="d" class:up={d !== null && d > 0} class:down={d !== null && d < 0}>{d === null ? '' : `${d > 0 ? '+' : ''}${d.toFixed(0)}%`}</td>
-							{/if}
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<div class="a-scroll">
+				<table>
+					<tbody>
+						{#each solid as s (s.id)}
+							{@const cmp = dashed.find((d) => d.of === s.id)}
+							{@const cur = s.values[hover] ?? 0}
+							{@const prev = cmp?.values[hover]}
+							{@const d = delta(cur, prev)}
+							<tr>
+								<td><span class="sw" style="background:{s.color}"></span>{s.label}</td>
+								<td class="v">{fmtValue(cur, s.unit)}</td>
+								{#if cmp}
+									<td class="p">{prev === undefined ? '—' : fmtValue(prev, s.unit)}</td>
+									<td class="d" class:up={d !== null && d > 0} class:down={d !== null && d < 0}>{d === null ? '' : `${d > 0 ? '+' : ''}${d.toFixed(0)}%`}</td>
+								{/if}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 	<p class="sr" aria-live="polite">{announce}</p>

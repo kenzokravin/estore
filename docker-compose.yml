@@ -19,11 +19,17 @@ services:
   web:
     image: ghcr.io/${GHCR_OWNER:-kenzokravin}/southstar-web:${TAG:-latest}
     build: ./web
-    env_file: .env
+    # No env_file: the web container never sees server secrets (Stripe secret, DB, AWS, session keys).
     environment:
       API_URL: http://api:8080
       PORT: "3000"
       ORIGIN: ${PUBLIC_SITE_URL:-http://localhost}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-http://localhost}
+      PUBLIC_STRIPE_PUBLISHABLE_KEY: ${PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+      MEDIA_BASE_URL: ${MEDIA_BASE_URL:-}
+      # Client IP from Caddy (one proxy hop) → forwarded to the api for per-IP rate limits.
+      ADDRESS_HEADER: x-forwarded-for
+      XFF_DEPTH: "1"
     restart: unless-stopped
     depends_on: [api]
     expose: ["3000"]

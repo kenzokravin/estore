@@ -40,30 +40,32 @@
 	</div>
 	{#if err}<p class="notice err">{err}</p>{/if}
 	{#if msg}<p class="notice ok">{msg}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Received</th><th>Provider</th><th>Type</th><th>Event ID</th><th>Processed</th><th></th></tr></thead>
-		<tbody>
-			{#each items as w (w.id)}
-				<tr class="click" class:loss={!!w.error} onclick={() => (open = open === w.id ? null : w.id)} aria-expanded={open === w.id}>
-					<td class="mono">{dt(w.received_at)}</td>
-					<td><span class="pill">{w.provider}</span></td>
-					<td class="mono">{w.type}</td>
-					<td class="mono">{w.event_id}</td>
-					<td>{#if w.error}<span class="flag loss">Error</span>{:else if w.processed_at}<span class="label">OK</span>{:else}<span class="label">Queued</span>{/if}</td>
-					<td class="r mono">{open === w.id ? '−' : '+'}</td>
-				</tr>
-				{#if open === w.id}
-					<tr>
-						<td colspan="6" class="drill">
-							{#if w.error}<p class="notice err">{w.error}</p>{/if}
-							<pre>{JSON.stringify(w.payload, null, 2)}</pre>
-							{#if w.error}<button class="btn a-btn" onclick={() => retry(w)}>Retry Processing</button>{/if}
-						</td>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Received</th><th>Provider</th><th>Type</th><th>Event ID</th><th>Processed</th><th></th></tr></thead>
+			<tbody>
+				{#each items as w (w.id)}
+					<tr class="click" class:loss={!!w.error} onclick={() => (open = open === w.id ? null : w.id)} aria-expanded={open === w.id}>
+						<td class="mono">{dt(w.received_at)}</td>
+						<td><span class="pill">{w.provider}</span></td>
+						<td class="mono">{w.type}</td>
+						<td class="mono">{w.event_id}</td>
+						<td>{#if w.error}<span class="flag loss">Error</span>{:else if w.processed_at}<span class="label">OK</span>{:else}<span class="label">Queued</span>{/if}</td>
+						<td class="r mono">{open === w.id ? '−' : '+'}</td>
 					</tr>
-				{/if}
-			{/each}
-		</tbody>
-	</table>
+					{#if open === w.id}
+						<tr>
+							<td colspan="6" class="drill">
+								{#if w.error}<p class="notice err">{w.error}</p>{/if}
+								<pre>{JSON.stringify(w.payload, null, 2)}</pre>
+								{#if w.error}<button class="btn a-btn" onclick={() => retry(w)}>Retry Processing</button>{/if}
+							</td>
+						</tr>
+					{/if}
+				{/each}
+			</tbody>
+		</table>
+	</div>
 	<div class="a-pager">
 		<button class="btn ghost a-btn" disabled={pg <= 1} onclick={() => pg--}>Prev</button>
 		<span>Page {pg}</span>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { date } from '$lib/admin/fmt';
 	import Info from '$lib/admin/Info.svelte';
 	import { load } from '../mock';
 	import { qs } from '../api';
@@ -87,25 +88,27 @@
 	<div class="two">
 		<section class="a-card">
 			<h2>Profit & Loss</h2>
-			<table class="a-table pl">
-				<thead>
-					<tr><th>Line</th><th class="r">{r.period.from} → {r.period.to}</th><th class="r">% Net Rev</th><th class="r">Prior</th><th class="r">Change</th></tr>
-				</thead>
-				<tbody>
-					{#each lines as l (l.label)}
-						{@const cur = v(c, l)}
-						{@const prev = v(p, l)}
-						{@const ch = d(cur, prev, l.sign)}
-						<tr class={l.kind}>
-							<td class:ind={l.kind === 'line'}>{l.label}{#if l.term}<Info term={l.term} />{/if}</td>
-							<td class="r mono">{l.sign < 0 && l.kind === 'line' ? aud(-cur) : aud(cur)}</td>
-							<td class="r mono">{pct(margin(cur))}</td>
-							<td class="r mono g">{l.sign < 0 && l.kind === 'line' ? aud(-prev) : aud(prev)}</td>
-							<td class="r mono" class:up={ch.good === true} class:down={ch.good === false}>{ch.t}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<div class="a-scroll">
+				<table class="a-table pl">
+					<thead>
+						<tr><th>Line</th><th class="r">{date(r.period.from)} → {date(r.period.to)}</th><th class="r">% Net Rev</th><th class="r">Prior</th><th class="r">Change</th></tr>
+					</thead>
+					<tbody>
+						{#each lines as l (l.label)}
+							{@const cur = v(c, l)}
+							{@const prev = v(p, l)}
+							{@const ch = d(cur, prev, l.sign)}
+							<tr class={l.kind}>
+								<td class:ind={l.kind === 'line'}>{l.label}{#if l.term}<Info term={l.term} />{/if}</td>
+								<td class="r mono">{l.sign < 0 && l.kind === 'line' ? aud(-cur) : aud(cur)}</td>
+								<td class="r mono">{pct(margin(cur))}</td>
+								<td class="r mono g">{l.sign < 0 && l.kind === 'line' ? aud(-prev) : aud(prev)}</td>
+								<td class="r mono" class:up={ch.good === true} class:down={ch.good === false}>{ch.t}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</section>
 		<div class="a-stack">
 			<section class="a-card">

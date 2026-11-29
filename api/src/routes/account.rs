@@ -135,7 +135,7 @@ async fn register(
     )
     .bind(&email)
     .bind(&hash)
-    .bind(b.name.as_deref().map(str::trim))
+    .bind(b.name.as_deref().map(|n| n.trim().chars().filter(|c| !c.is_control()).take(120).collect::<String>()).filter(|n| !n.is_empty()))
     .fetch_optional(&st.db)
     .await?;
     let (id,) = row.ok_or_else(|| AppError::unprocessable("email_taken", "An account with that email exists — sign in, or use an email link"))?;

@@ -8,8 +8,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    auth::{self, MaybeCustomer, CART_COOKIE},
+    auth::{self, approved_org, MaybeCustomer, CART_COOKIE},
     cart::{self, CartView},
+    catalog::{self as cat, Pricing, ProductSummary},
     discounts::{self, Buyer, Line},
     error::{AppError, AppResult},
     money,
@@ -26,6 +27,61 @@ pub fn router() -> Router<AppState> {
         .route("/cart/reorder/{order_id}", post(reorder))
         .route("/cart/bulk", post(bulk_add))
         .route("/cart/clear", delete(clear))
+        .route("/cart/suggestions", get(suggestions))
+}
+
+/// Cart "You Might Also Like" (PLAN 67): admin-pinned related items of the cart's products →
+/// bought together with them (paid-order co-occurrence) → best sellers (90 days) → featured fill.
+/// Never anything already in the cart; active and in stock only. Read-only: no cookie → no cart is
+/// created (just popular items). One ranking query; not publicly cached (depends on the cart cookie).
+async fn suggestions(
+    State(st): State<AppState>,
+    MaybeCustomer(c): MaybeCustomer,
+    jar: CookieJar,
+    Query(q): Query<CurrencyQ>,
+) -> AppResult<Json<Vec<ProductSummary>>> {
+    let currency = money::normalize(q.currency.as_deref());
+    let cart_id = jar.get(CART_COOKIE).and_then(|c| c.value().parse::<Uuid>().ok()).unwrap_or(Uuid::nil());
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "WITH incart AS (SELECT DISTINCT v.product_id AS id FROM cart_items ci
+                         JOIN variants v ON v.id = ci.variant_id WHERE ci.cart_id = $1),
+         paid AS (SELECT id, created_at FROM orders
+                  WHERE status IN ('paid','invoiced','shipped','delivered','partially_refunded')),
+         pinned AS (SELECT r.id, 0 AS tier, min(r.ord)::bigint AS score
+                    FROM incart JOIN products p ON p.id = incart.id
+                    CROSS JOIN LATERAL unnest(p.related_product_ids) WITH ORDINALITY AS r(id, ord)
+                    GROUP BY r.id),
+         co AS (SELECT v2.product_id AS id, 1 AS tier, -count(DISTINCT oi2.order_id)::bigint AS score
+                FROM incart
+                JOIN variants v1 ON v1.product_id = incart.id
+                JOIN order_items oi1 ON oi1.variant_id = v1.id
+                JOIN paid o ON o.id = oi1.order_id
+                JOIN order_items oi2 ON oi2.order_id = oi1.order_id
+                JOIN variants v2 ON v2.id = oi2.variant_id
+                GROUP BY v2.product_id),
+         pop AS (SELECT v.product_id AS id, 2 AS tier, -sum(oi.qty)::bigint AS score
+                 FROM paid o JOIN order_items oi ON oi.order_id = o.id JOIN variants v ON v.id = oi.variant_id
+                 WHERE o.created_at > now() - interval '90 days'
+                 GROUP BY v.product_id),
+         fill AS (SELECT p.id, 3 AS tier, p.sort::bigint AS score FROM products p
+                  WHERE p.status = 'active' ORDER BY p.featured DESC, p.sort LIMIT 24),
+         best AS (SELECT DISTINCT ON (id) id, tier, score
+                  FROM (SELECT * FROM pinned UNION ALL SELECT * FROM co UNION ALL SELECT * FROM pop UNION ALL SELECT * FROM fill) c
+                  ORDER BY id, tier, score)
+         SELECT b.id FROM best b
+         JOIN products p ON p.id = b.id AND p.status = 'active'
+         WHERE NOT EXISTS (SELECT 1 FROM incart WHERE incart.id = b.id)
+           AND EXISTS (SELECT 1 FROM variants v WHERE v.product_id = b.id AND v.stock > 0)
+         ORDER BY b.tier, b.score, p.sort, p.id
+         LIMIT 10",
+    )
+    .bind(cart_id)
+    .fetch_all(&st.db)
+    .await?;
+    let ids: Vec<Uuid> = rows.into_iter().map(|r| r.0).collect();
+    let org = approved_org(&st.db, c.as_ref()).await?;
+    let mut pricing = Pricing::load(&st.db, &currency, org).await?;
+    Ok(Json(cat::summaries(&st.db, &mut pricing, &ids).await?))
 }
 
 /// Existing cart from cookie, or a fresh one (cookie set on the returned jar).

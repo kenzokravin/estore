@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { date } from '$lib/admin/fmt';
 	import { goto } from '$app/navigation';
 	import { load } from '$lib/admin/mock';
 
@@ -19,16 +20,18 @@
 <div class="a-page">
 	<header class="a-head"><div><p class="label">Content</p><h1>Pages</h1></div></header>
 	{#if err}<p class="notice err">{err}</p>{/if}
-	<table class="a-table">
-		<thead><tr><th>Title</th><th>URL</th><th>Updated</th></tr></thead>
-		<tbody>
-			{#each rows as r (r.slug)}
-				<tr class="click" onclick={() => goto(`/admin/pages/${r.slug}`)}>
-					<td><a href="/admin/pages/{r.slug}">{r.title}</a></td>
-					<td class="mono">{url(r.slug)}</td>
-					<td class="mono">{new Date(r.updated_at).toLocaleDateString('en-AU')}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="a-scroll">
+		<table class="a-table">
+			<thead><tr><th>Title</th><th>URL</th><th>Updated</th></tr></thead>
+			<tbody>
+				{#each rows as r (r.slug)}
+					<tr class="click" onclick={() => goto(`/admin/pages/${r.slug}`)}>
+						<td><a href="/admin/pages/{r.slug}">{r.title}</a></td>
+						<td class="mono">{url(r.slug)}</td>
+						<td class="mono">{date(r.updated_at)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 </div>

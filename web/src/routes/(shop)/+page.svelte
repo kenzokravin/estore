@@ -2,6 +2,7 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import NewsletterForm from '$lib/components/NewsletterForm.svelte';
+	import ProductGrid from '$lib/components/ProductGrid.svelte';
 	import { SITE, abs } from '$lib/site';
 
 	let { data } = $props();
@@ -66,6 +67,16 @@
 </section>
 
 <nav class="blocks" aria-label="Explore">
+	{#if data.popular.length}
+		<section class="popular" aria-labelledby="popular-title">
+			<div class="pop-head">
+				<div><p class="kicker">Best Sellers</p><h2 id="popular-title">Popular Right Now</h2></div>
+				<a class="all" href="/shop">Shop All <Icon name="arrow" size={14} /></a>
+			</div>
+			<ProductGrid products={data.popular} carousel label="Popular products" />
+		</section>
+	{/if}
+
 	<div class="row duo">
 		{#each duo as t (t.href)}
 			<a class="tile" href={t.href}>
@@ -75,16 +86,6 @@
 			</a>
 		{/each}
 	</div>
-
-	<a class="tile wide" href="/journal">
-		<img class="cover" src={P3.src} alt="Arms outstretched over open water" width={P3.w} height={P3.h} loading="lazy" decoding="async" style="object-position: 50% 80%; scale: 1.5; transform-origin: 78% 70%" />
-		<span class="shade" aria-hidden="true"></span>
-		<span class="cap">
-			<span class="kicker">{data.latest ? `Journal — ${data.latest.title}` : 'Journal'}</span>
-			<span class="t">Field Notes</span>
-			<span class="btn light cta">Read The Journal <Icon name="arrow" size={14} /></span>
-		</span>
-	</a>
 
 	<div class="row trio">
 		{#each trio as t (t.href)}
@@ -189,8 +190,40 @@
 	.trio .tile {
 		aspect-ratio: 3 / 4;
 	}
-	.tile.wide {
-		height: clamp(420px, 44vw, 760px);
+	.popular {
+		background: var(--white);
+		padding: clamp(40px, 6vw, 88px) var(--gutter-wide);
+	}
+	.pop-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-end;
+		gap: 16px;
+		margin-bottom: clamp(20px, 2.5vw, 32px);
+	}
+	.popular .kicker {
+		color: var(--grey-2);
+		margin-bottom: 10px;
+	}
+	.popular h2 {
+		font-size: clamp(30px, 4vw, 56px);
+		margin: 0;
+	}
+	.all {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		flex: none;
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		text-decoration: underline;
+		text-underline-offset: 4px;
+	}
+	.all:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 	.cap {
 		position: absolute;
@@ -209,9 +242,6 @@
 	}
 	.trio .cap .t {
 		font-size: clamp(36px, 3.8vw, 64px);
-	}
-	.wide .cap .t {
-		font-size: clamp(52px, 9vw, 152px);
 	}
 	.cap .kicker {
 		margin-bottom: 12px;
@@ -259,9 +289,6 @@
 		.trio .tile:last-child {
 			grid-column: 1 / -1;
 			aspect-ratio: 16 / 10;
-		}
-		.tile.wide {
-			height: clamp(420px, 110vw, 640px);
 		}
 		.crew-inner {
 			grid-template-columns: 1fr;

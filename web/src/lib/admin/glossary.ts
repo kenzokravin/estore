@@ -458,7 +458,7 @@ const g = {
 	},
 	operator: {
 		label: 'Commercial Operator',
-		definition: 'A business account (charter, tour or fishing operator) that buys in bulk for its crew, with its own pricing and optional invoice terms. Can’t use discount codes.'
+		definition: 'A B2B account: a commercial operator (charter, tour, sailing school, marine services) buying for its crew, or a retailer/stockist buying for resale. Same portal for both, with its own pricing, MOQ and optional invoice terms. Can’t use discount codes.'
 	},
 
 	// ── Refunds ───────────────────────────────────────────────────
@@ -689,6 +689,22 @@ const g = {
 	collection: {
 		label: 'Collection',
 		definition: 'A curated group of products with its own page (e.g. /collections/fishing). A product can sit in several. Footer and menu links point at these.'
+	},
+	store_pause: {
+		label: 'Pause Store',
+		definition: 'Temporarily replaces the storefront with a holding page (your headline, statement and optional newsletter signup). Checkout, operator reorders and AI-agent orders are refused while paused; legal pages stay up. Shoppers get a temporary 503 so search engines keep the shop indexed. Signed-in admins still see the full site with a banner.'
+	},
+	gender: {
+		label: 'Gender',
+		definition: 'Who the product is for. Drives the Gender filter on the shop and the gender/age group sent to Google and AI agents. Unisex products appear under both Men and Women. Not Set products only disappear when a shopper picks a gender.'
+	},
+	announcement_bars: {
+		label: 'Banners',
+		definition: 'Thin announcement strips above the site header on every shop page (e.g. free-shipping thresholds, a new drop). Each has a message (up to 160 characters), an optional link (a page on this site like /sale, or an https address), a background colour (text switches between black and white automatically for contrast) and an optional slow left-to-right scroll, which pauses on hover and stays still for visitors who prefer reduced motion. Shown top to bottom in the order listed; up to 6. Hidden while the store is paused.'
+	},
+	shop_categories: {
+		label: 'Shop Categories',
+		definition: 'The image tiles across the top of Shop All (e.g. Jackets, Shirts, Bags). Each tile filters Shop All to one collection; set the order, the image (defaults to the collection hero) and the label (defaults to the collection title). Tiles whose collection has no active products are hidden automatically.'
 	},
 	product_images: {
 		label: 'Images',

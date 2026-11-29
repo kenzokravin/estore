@@ -51,6 +51,14 @@ mod payments;
 #[path = "journal_tests.rs"]
 mod journal;
 
+/// Shop All category strip (PLAN 62).
+#[path = "shop_categories_tests.rs"]
+mod shop_categories;
+
+/// Store pause + footer socials (PLAN 66).
+#[path = "store_tests.rs"]
+mod store;
+
 async fn ctx() -> Option<Ctx> {
     let url = test_db_url()?;
     let db = PgPool::connect(&url).await.expect("connect test db");

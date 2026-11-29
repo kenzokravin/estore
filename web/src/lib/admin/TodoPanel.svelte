@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dt } from '$lib/admin/fmt';
 	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Info from './Info.svelte';
@@ -61,7 +62,7 @@
 		return rtf.format(Math.round(s / (86400 * 365)), 'year');
 	}
 	const abs = (iso: string | null) =>
-		iso ? new Date(iso).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', dateStyle: 'medium', timeStyle: 'short' }) : '';
+		iso ? dt(iso) : '';
 	const short = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-AU', { timeZone: 'Australia/Sydney', day: 'numeric', month: 'short' }) : '');
 
 	async function act(i: TodoItem, action: 'dismiss' | 'snooze' | 'restore', days?: number) {

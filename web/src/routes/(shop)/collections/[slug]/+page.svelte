@@ -42,8 +42,8 @@
 	{jsonld}
 />
 
-<PageHead kicker="Collection" title={c.title} lede={c.description} />
+<PageHead wide kicker="Collection" title={c.title} lede={c.description} />
 
-<div class="wrap">
+<div class="wrap wide">
 	<Catalog list={data.list} filters={data.filters} currency={data.currency} hideCollections />
 </div>

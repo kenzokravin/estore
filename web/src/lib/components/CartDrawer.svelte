@@ -2,6 +2,7 @@
 	import { fade, fly } from 'svelte/transition';
 	import { cart } from '$lib/cart.svelte';
 	import Icon from './Icon.svelte';
+	import CartSuggestions from './CartSuggestions.svelte';
 
 	let panel = $state<HTMLElement | null>(null);
 	$effect(() => {
@@ -10,7 +11,8 @@
 	const close = () => (cart.open = false);
 </script>
 
-<svelte:window onkeydown={(e) => cart.open && e.key === 'Escape' && close()} />
+<!-- Escape inside the Quick Add sheet closes the sheet only, not the drawer behind it. -->
+<svelte:window onkeydown={(e) => cart.open && e.key === 'Escape' && !document.querySelector('dialog[open]') && close()} />
 
 {#if cart.open}
 	<div class="scrim" transition:fade={{ duration: 200 }} onclick={close} role="presentation"></div>
@@ -21,11 +23,15 @@
 		</header>
 
 		{#if !cart.cart || cart.cart.items.length === 0}
-			<div class="empty">
-				<p>Your cart is empty.</p>
-				<a class="btn" href="/shop" onclick={close}>Shop Now</a>
+			<div class="body">
+				<div class="empty">
+					<p>Your cart is empty.</p>
+					<a class="btn" href="/shop" onclick={close}>Shop Now</a>
+				</div>
+				<div class="sg"><CartSuggestions /></div>
 			</div>
 		{:else}
+			<div class="body">
 			<ul class="items">
 				{#each cart.cart.items as it (it.id)}
 					<li>
@@ -45,6 +51,8 @@
 					</li>
 				{/each}
 			</ul>
+			<div class="sg"><CartSuggestions /></div>
+			</div>
 			<footer>
 				<div class="row"><span class="label">Subtotal</span><span class="mono">{cart.cart.subtotal.formatted}</span></div>
 				{#if cart.cart.discount}
@@ -110,12 +118,20 @@
 		gap: 20px;
 		justify-items: start;
 	}
+	/* Items + suggestions scroll together; the checkout footer stays pinned. */
+	.body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
 	.items {
 		list-style: none;
 		margin: 0;
 		padding: 0 20px;
-		overflow-y: auto;
-		flex: 1;
+	}
+	.sg {
+		padding: 20px 0 24px 20px; /* row bleeds off the right edge so the next card peeks */
 	}
 	.items li {
 		display: grid;

@@ -21,7 +21,9 @@
 
 	--gutter: clamp(16px, 4vw, 48px);
 	--max: 1440px;
-	--header-h: 32px; /* 8px top/bottom around 15px logo + 1px rule */
+	--max-wide: 2000px; /* header + product listing/detail: use the screen, text pages stay at --max */
+	--gutter-wide: clamp(16px, 2.5vw, 40px);
+	--header-h: 42px; /* 13px top/bottom around 15px logo + 1px rule */
 	--rule: 1px solid var(--grey-3);
 	--rule-ink: 1px solid var(--ink);
 	--radius: 2px;
@@ -114,6 +116,10 @@ p {
 	max-width: var(--max);
 	margin-inline: auto;
 	padding-inline: var(--gutter);
+}
+.wrap.wide {
+	max-width: var(--max-wide);
+	padding-inline: var(--gutter-wide);
 }
 .section {
 	padding-block: clamp(56px, 9vw, 128px);
