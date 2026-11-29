@@ -435,10 +435,4 @@
 			grid-column: 1 / -1;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.bar > span,
-		.kpis.dim {
-			transition: none;
-		}
-	}
 </style>

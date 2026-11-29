@@ -236,9 +236,4 @@
 			align-items: baseline;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.tags a::after {
-			transition: none;
-		}
-	}
 </style>

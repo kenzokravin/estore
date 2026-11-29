@@ -8,7 +8,6 @@
 	import SearchOverlay from './SearchOverlay.svelte';
 	import { MENU } from '$lib/nav';
 	import { fade, fly } from 'svelte/transition';
-	import { prefersReducedMotion } from 'svelte/motion';
 	import type { ActiveSale } from '$lib/types';
 
 	let { currency, sale = null }: { currency: string; sale?: ActiveSale | null } = $props();
@@ -74,7 +73,7 @@
 		};
 	});
 	// Overlays animate in only; closing snaps shut (no out: transition).
-	const dur = $derived(prefersReducedMotion.current ? 0 : 220);
+	const dur = 220;
 
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -160,7 +159,6 @@
 		z-index: 50;
 		color: var(--ink);
 		background: var(--white);
-		border-bottom: 1px solid var(--grey-3);
 	}
 	.bar {
 		position: relative;

@@ -11,6 +11,7 @@
 	import History from '$lib/admin/History.svelte';
 	import Info from '$lib/admin/Info.svelte';
 	import type { Image } from '$lib/types';
+	import { isColourOption } from '$lib/colours';
 
 	let { data } = $props();
 
@@ -123,6 +124,9 @@
 	const toMinor = (v: string, c = 'AUD') =>
 		v.trim() === '' ? null : WHOLE_UNITS.has(c) ? Math.round(Number(v)) * 100 : Math.round(Number(v) * (zeroDec(c) ? 1 : 100));
 	const key = (o: Record<string, string>) => JSON.stringify(Object.entries(o).sort());
+
+	/** Values of the product's Colour option: each photo can be tagged with one (PLAN 71). */
+	const colourValues = $derived(p?.options.find((o) => isColourOption(o.name))?.values.filter(Boolean) ?? []);
 
 	/** Rebuild variant matrix from options, preserving existing rows by option combo. */
 	function regen() {
@@ -292,6 +296,18 @@
 							<figure>
 								<img src={img.url} alt="" width="160" height="200" />
 								<input bind:value={img.alt} placeholder="Alt text (required)" class:missing={!img.alt.trim()} />
+								{#if colourValues.length}
+									<select
+										class="imgcol"
+										aria-label="Colour shown in this photo"
+										value={img.colour ?? ''}
+										onchange={(e) => (img.colour = e.currentTarget.value || null)}
+									>
+										<option value="">Any Colour</option>
+										{#each colourValues as c (c)}<option value={c}>{c}</option>{/each}
+										{#if img.colour && !colourValues.includes(img.colour)}<option value={img.colour}>{img.colour} (Removed)</option>{/if}
+									</select>
+								{/if}
 								<div class="imgctl">
 									<button type="button" onclick={() => moveImage(i, -1)} aria-label="Move left">←</button>
 									<button type="button" onclick={() => moveImage(i, 1)} aria-label="Move right">→</button>
@@ -552,6 +568,14 @@
 		font-size: 12px;
 		border: 1px solid var(--grey-3);
 		padding: 0 8px;
+	}
+	figure .imgcol {
+		width: 100%;
+		height: 32px;
+		font-size: 12px;
+		border: 1px solid var(--grey-3);
+		padding: 0 6px;
+		background: var(--white);
 	}
 	figure input.missing {
 		border-color: var(--danger);

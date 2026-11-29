@@ -633,12 +633,4 @@
 			height: 40px;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.side,
-		.side.open,
-		.grp-items,
-		.chev {
-			transition: none !important;
-		}
-	}
 </style>

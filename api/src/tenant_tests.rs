@@ -494,7 +494,9 @@ async fn admin_users_invite_role_and_last_superadmin_guard() {
     assert_eq!(n, 5, "every step audited");
 
     // Guard: inside a transaction where `me` is the only active superadmin, demote/deactivate → 409.
+    // The lock keeps parallel tests from adding a superadmin mid-check (they wait for the rollback).
     let mut tx = t.db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE admins IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await.unwrap();
     sqlx::query("UPDATE admins SET status = 'deactivated' WHERE role = 'superadmin' AND status = 'active' AND id <> $1")
         .bind(me)
         .execute(&mut *tx)

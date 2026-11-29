@@ -100,7 +100,7 @@ pub async fn price_lines(
         let line = Money::new(unit.amount * *qty as i64, currency);
         let image = match (&p.3, &p.4, p.5, p.6) {
             (Some(url), Some(alt), Some(w), Some(h)) => {
-                Some(Image { url: url.clone(), alt: alt.clone(), width: w, height: h, srcset: None })
+                Some(Image { url: url.clone(), alt: alt.clone(), width: w, height: h, srcset: None, colour: None })
             }
             _ => None,
         };

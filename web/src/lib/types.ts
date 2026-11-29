@@ -1,6 +1,14 @@
 // Shapes mirror docs/API_CONTRACT.md. Keep in sync.
 export type Money = { amount: number; currency: string; formatted: string };
-export type Image = { url: string; alt: string; width: number; height: number; srcset: string | null };
+export type Image = {
+	url: string;
+	alt: string;
+	width: number;
+	height: number;
+	srcset: string | null;
+	/** Product photos: the colour option value shown (PLAN 71). Quick Add / gallery follow the picked colour. */
+	colour?: string | null;
+};
 
 export type ProductSummary = {
 	id: string;
@@ -13,6 +21,8 @@ export type ProductSummary = {
 	hover_image: Image | null;
 	featured: boolean;
 	badges: string[];
+	/** PLAN 63; listing cards show it above the title. */
+	gender?: Gender | null;
 };
 
 export type Variant = {

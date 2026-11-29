@@ -147,9 +147,4 @@
 	td.r {
 		white-space: nowrap;
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.seg button {
-			transition: none;
-		}
-	}
 </style>

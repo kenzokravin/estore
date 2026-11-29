@@ -11,7 +11,11 @@
 
 	// Cart "You Might Also Like" (PLAN 67): bought-together / popular items, never what's already in the
 	// cart. Short swipe row of compact cards with a circle quick-add. Hidden when there's nothing to show.
-	let { reveal = true, max = 8 }: { /** open the drawer after adding */ reveal?: boolean; max?: number } = $props();
+	let {
+		reveal = true,
+		max = 8,
+		compact = false
+	}: { /** open the drawer after adding */ reveal?: boolean; max?: number; /** smaller cards (cart drawer footer) */ compact?: boolean } = $props();
 
 	let items = $state<ProductSummary[]>([]);
 	let busy = $state<string | null>(null);
@@ -49,7 +53,7 @@
 </script>
 
 {#if shown.length}
-	<section class="sugg" aria-label="You Might Also Like">
+	<section class="sugg" class:compact aria-label="You Might Also Like">
 		<h3 class="label">You Might Also Like</h3>
 		<ul>
 			{#each shown as p (p.id)}
@@ -96,6 +100,21 @@
 		scroll-snap-type: x mandatory;
 		overscroll-behavior-x: contain;
 		scrollbar-width: none;
+	}
+	.compact ul {
+		grid-auto-columns: 96px;
+		gap: 10px;
+	}
+	.compact .qa {
+		width: 30px;
+		height: 30px;
+		right: 4px;
+		bottom: 4px;
+	}
+	.compact .t {
+		font-size: 11px;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
 	}
 	ul::-webkit-scrollbar {
 		display: none;

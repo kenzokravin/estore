@@ -169,10 +169,4 @@
 		color: var(--grey-2);
 		cursor: default;
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.trigger,
-		svg {
-			transition: none;
-		}
-	}
 </style>

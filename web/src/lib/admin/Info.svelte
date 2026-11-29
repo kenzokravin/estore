@@ -310,13 +310,4 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--ink);
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.i,
-		.tip {
-			transition: none;
-		}
-		.tip {
-			translate: none;
-		}
-	}
 </style>

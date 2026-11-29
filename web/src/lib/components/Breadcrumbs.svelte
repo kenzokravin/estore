@@ -40,9 +40,4 @@
 	[aria-current] {
 		color: var(--ink);
 	}
-	@media (prefers-reduced-motion: reduce) {
-		a {
-			transition: none;
-		}
-	}
 </style>

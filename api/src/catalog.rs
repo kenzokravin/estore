@@ -19,6 +19,10 @@ pub struct Image {
     pub width: i32,
     pub height: i32,
     pub srcset: Option<String>,
+    /// Product photos only: the colour option value this photo shows (PLAN 71); omitted when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[sqlx(default)]
+    pub colour: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -33,6 +37,8 @@ pub struct ProductSummary {
     pub hover_image: Option<Image>,
     pub featured: bool,
     pub badges: Vec<String>,
+    /// mens | womens | unisex | kids, or null (PLAN 63) — shown above the title on listing cards.
+    pub gender: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -126,6 +132,7 @@ struct ImageRow {
     width: i32,
     height: i32,
     srcset: Option<String>,
+    colour: Option<String>,
 }
 
 const PRODUCT_COLS: &str = "id, slug, title, subtitle, description_html, specs, featured, badges, seo_title, seo_description, og_image, gender";
@@ -255,7 +262,7 @@ pub async fn variant_rows(db: &PgPool, ids: &[Uuid]) -> AppResult<Vec<VariantRow
 
 async fn images_for(db: &PgPool, product_ids: &[Uuid]) -> AppResult<HashMap<Uuid, Vec<Image>>> {
     let rows: Vec<ImageRow> = sqlx::query_as(
-        "SELECT product_id, url, alt, width, height, srcset FROM product_images
+        "SELECT product_id, url, alt, width, height, srcset, colour FROM product_images
          WHERE product_id = ANY($1) ORDER BY position",
     )
     .bind(product_ids)
@@ -269,6 +276,7 @@ async fn images_for(db: &PgPool, product_ids: &[Uuid]) -> AppResult<HashMap<Uuid
             width: r.width,
             height: r.height,
             srcset: r.srcset,
+            colour: r.colour,
         });
     }
     Ok(map)
@@ -302,6 +310,7 @@ fn summarize(
         hover_image: images.and_then(|i| i.get(1).cloned()),
         featured: p.featured,
         badges,
+        gender: p.gender.clone(),
     }
 }
 

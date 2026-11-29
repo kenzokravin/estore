@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type { AnnouncementBar } from '$lib/types';
+	import Star from './Star.svelte';
 
 	// Announcement bars (PLAN 68): thin strips above the header, stacked in admin order. `animate` scrolls
-	// the message continuously left → right (paused on hover/focus; static under reduced motion).
+	// the message continuously left → right (paused on hover/focus).
 	// The one deliberate exception to the < 300 ms motion rule: it's ambient, not a UI transition.
 	let { bars }: { bars: AnnouncementBar[] } = $props();
 
@@ -12,25 +13,27 @@
 		const l = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
 		return l > 0.4 ? 'var(--ink)' : 'var(--white)';
 	}
-	const COPIES = 6; // per half of the loop; plenty to cover a wide screen at any message length
+	/** Copies per half of the loop: each half must be wider than any screen (≥ 3000px even with narrow glyphs),
+	 *  so the strip is full from the first frame — short messages just repeat more. */
+	const copies = (msg: string) => Math.min(80, Math.max(4, Math.ceil(3000 / (msg.length * 7 + 50))));
 	const SPEED = 45; // px/s — same calm pace whatever the message length (measured once rendered)
 	let widths = $state<Record<string, number>>({});
 </script>
 
 {#each bars as b (b.id)}
-	{@const secs = widths[b.id] ? widths[b.id] / SPEED : b.message.length * COPIES * 0.2}
-	{@const style = `--bg: ${b.bg}; --fg: ${fg(b.bg)}; --t: ${Math.max(12, secs).toFixed(1)}s`}
+	{@const style = `--bg: ${b.bg}; --fg: ${fg(b.bg)}; --t: ${Math.max(12, (widths[b.id] ?? 0) / SPEED).toFixed(1)}s`}
 	<svelte:element this={b.link ? 'a' : 'div'} href={b.link ?? undefined} class="ann" class:anim={b.animate} {style} role={b.link ? undefined : 'note'}>
 		{#if b.animate}
 			<span class="visually-hidden">{b.message}</span>
-			<span class="track" aria-hidden="true">
+			<!-- Sits at the loop's start (-50%, already full) and only starts moving once measured, so there's
+			     no empty gap on load and no speed jump. -->
+			<span class="track" class:go={!!widths[b.id]} aria-hidden="true">
 				{#each [0, 1] as half (half)}
 					<span class="half" bind:clientWidth={() => widths[b.id] ?? 0, (w) => half === 0 && w && (widths[b.id] = w)}>
-						{#each Array(COPIES) as _, i (i)}<span class="msg">{b.message}</span><span class="sep">✦</span>{/each}
+						{#each Array(copies(b.message)) as _, i (i)}<span class="msg">{b.message}</span><span class="sep"><Star /></span>{/each}
 					</span>
 				{/each}
 			</span>
-			<span class="still" aria-hidden="true">{b.message}</span>
 		{:else}
 			<span class="msg">{b.message}</span>
 		{/if}
@@ -56,8 +59,7 @@
 		overflow: hidden;
 		position: relative;
 	}
-	a.ann:hover .msg,
-	a.ann:hover .still {
+	a.ann:hover .msg {
 		text-decoration: underline;
 		text-underline-offset: 3px;
 	}
@@ -71,8 +73,12 @@
 	}
 	.track {
 		display: flex;
+		flex: none;
 		width: max-content;
 		/* moves right: start shifted left by one half, slide to 0, loop seamlessly */
+		transform: translateX(-50%);
+	}
+	.track.go {
 		animation: ltr var(--t) linear infinite;
 	}
 	.half {
@@ -82,16 +88,20 @@
 	.track .msg {
 		white-space: nowrap;
 	}
+	/* Brand star between repeats; takes the bar's text colour (currentColor). */
 	.sep {
+		display: inline-flex;
+		align-items: center;
 		padding: 0 2.2em;
-		opacity: 0.7;
+	}
+	.sep :global(svg) {
+		width: 0.66em;
+		height: 0.66em;
+		vertical-align: 0;
 	}
 	.ann:hover .track,
 	.ann:focus-visible .track {
 		animation-play-state: paused;
-	}
-	.still {
-		display: none;
 	}
 	@keyframes ltr {
 		from {
@@ -99,18 +109,6 @@
 		}
 		to {
 			transform: translateX(0);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.anim {
-			justify-content: center;
-			padding-inline: var(--gutter);
-		}
-		.track {
-			display: none;
-		}
-		.still {
-			display: inline;
 		}
 	}
 </style>

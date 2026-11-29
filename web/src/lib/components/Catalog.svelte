@@ -6,6 +6,8 @@
 	import { swatch, isLight } from '$lib/colours';
 	import ProductGrid from './ProductGrid.svelte';
 	import Icon from './Icon.svelte';
+	import SortMenu from './SortMenu.svelte';
+	import { smoothDetails } from '$lib/actions/smoothDetails';
 
 	let {
 		list,
@@ -63,6 +65,27 @@
 		return out;
 	});
 
+	// ── desktop Show/Hide Filters (PLAN 69): collapses the column, the grid widens; remembered per browser ──
+	const HIDE_KEY = 'ss_filters_hidden';
+	let hidden = $state(false);
+	let ready = $state(false); // no animation when restoring the saved state on load
+	$effect(() => {
+		try {
+			hidden = localStorage.getItem(HIDE_KEY) === '1';
+		} catch {
+			/* storage blocked: start shown */
+		}
+		requestAnimationFrame(() => requestAnimationFrame(() => (ready = true)));
+	});
+	function toggleHidden() {
+		hidden = !hidden;
+		try {
+			localStorage.setItem(HIDE_KEY, hidden ? '1' : '0');
+		} catch {
+			/* ignore */
+		}
+	}
+
 	// ── mobile drawer ──
 	let drawer = $state(false);
 	let opener = $state<HTMLButtonElement | null>(null);
@@ -91,20 +114,26 @@
 
 <div class="catalog" data-sveltekit-noscroll data-sveltekit-keepfocus>
 	<div class="toolbar">
+		<button class="hide-btn" type="button" aria-controls="facets" aria-expanded={!hidden} onclick={toggleHidden}>
+			{#if hidden}<span class="sliders" aria-hidden="true"></span>Show Filters{#if n}<span class="num">({n})</span>{/if}{:else}<Icon name="close" size={14} />Hide Filters{/if}
+		</button>
 		<button bind:this={opener} class="filter-btn" type="button" aria-expanded={drawer} aria-controls="facets" onclick={openDrawer}>
 			<span class="sliders" aria-hidden="true"></span>Filter{#if n}<span class="num">({n})</span>{/if}
 		</button>
 		<p class="label count" aria-live="polite">{list.total} {list.total === 1 ? 'Product' : 'Products'}</p>
-		<form class="sort" method="GET" action={url.pathname}>
-			{#each carry(['sort']) as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
-			<label>
-				<span class="label">Sort</span>
-				<select name="sort" value={filters.sort} onchange={(e) => e.currentTarget.form?.requestSubmit()}>
-					{#each SORTS as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
-				</select>
-			</label>
-			<noscript><button class="btn ghost">Apply</button></noscript>
-		</form>
+		<div class="sort"><SortMenu value={filters.sort} /></div>
+		<noscript>
+			<form class="sort" method="GET" action={url.pathname}>
+				{#each carry(['sort']) as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
+				<label>
+					<span class="label">Sort</span>
+					<select name="sort" value={filters.sort}>
+						{#each SORTS as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
+					</select>
+				</label>
+				<button class="btn ghost">Apply</button>
+			</form>
+		</noscript>
 	</div>
 
 	{#if chips.length}
@@ -116,11 +145,12 @@
 		</ul>
 	{/if}
 
-	<div class="body">
+	<div class="body" class:collapsed={hidden} class:ready>
 		<aside
 			id="facets"
 			class="facets"
 			class:open={drawer}
+			inert={hidden && !drawer ? true : undefined}
 			aria-label="Filters"
 			role={drawer ? 'dialog' : undefined}
 			aria-modal={drawer ? 'true' : undefined}
@@ -133,7 +163,7 @@
 			<div class="groups">
 				{#if f}
 					{#if f.genders?.length || filters.gender.length}
-						<details open>
+						<details use:smoothDetails open>
 							<summary class="label">Gender</summary>
 							<ul class="checks">
 								{#each f.genders ?? [] as g (g.value)}
@@ -149,7 +179,7 @@
 					{/if}
 
 					{#if !hideCollections && f.collections.length}
-						<details open={filters.collection.length > 0}>
+						<details use:smoothDetails open={filters.collection.length > 0}>
 							<summary class="label">Collection</summary>
 							<ul class="checks">
 								{#each f.collections as c (c.slug)}
@@ -169,7 +199,7 @@
 					{/if}
 
 					{#if f.sizes.length || filters.size.length}
-						<details open>
+						<details use:smoothDetails open>
 							<summary class="label">Size</summary>
 							<ul class="sizes">
 								{#each f.sizes as s (s.value)}
@@ -190,23 +220,29 @@
 					{/if}
 
 					{#if f.colours.length || filters.colour.length}
-						<details open={filters.colour.length > 0}>
+						<details use:smoothDetails open={filters.colour.length > 0}>
 							<summary class="label">Colour</summary>
-							<ul class="checks">
+							<!-- Palette only: the colour name lives in the tooltip + accessible label. -->
+							<ul class="palette">
 								{#each f.colours as c (c.value)}
 									{@const on = filters.colour.includes(c.value)}
 									<li>
-										<a href={toggleIn(url, 'colour', filters.colour, c.value)} class:on aria-label="{c.value}, {c.count} products{on ? ', selected' : ''}">
-											<span class="sw" class:light={isLight(c.value)} style:background={swatch(c.value)} aria-hidden="true"></span>
-											<span class="t">{c.value}</span><span class="c">{c.count}</span>
-										</a>
+										<a
+											href={toggleIn(url, 'colour', filters.colour, c.value)}
+											class="sw"
+											class:on
+											class:light={isLight(c.value)}
+											style:background={swatch(c.value)}
+											title="{c.value} ({c.count})"
+											aria-label="{c.value}, {c.count} products{on ? ', selected' : ''}"
+										></a>
 									</li>
 								{/each}
 							</ul>
 						</details>
 					{/if}
 
-					<details open>
+					<details use:smoothDetails open>
 						<summary class="label">Price</summary>
 						<form class="price" method="GET" action={url.pathname}>
 							{#each carry(['price_min', 'price_max']) as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
@@ -249,7 +285,7 @@
 						</form>
 					</details>
 
-					<details open>
+					<details use:smoothDetails open>
 						<summary class="label">Availability</summary>
 						<ul class="checks">
 							<li>
@@ -278,7 +314,7 @@
 
 		<div class="results">
 			{#if list.items.length}
-				<ProductGrid products={list.items} cols={3} />
+				<ProductGrid products={list.items} cols={3} tight />
 				{#if pages > 1}
 					<nav class="pager" aria-label="Pagination">
 						{#if filters.page > 1}<a class="btn ghost" href={withParam(url, 'page', filters.page - 1 > 1 ? String(filters.page - 1) : null)} rel="prev">Previous</a>{/if}
@@ -304,11 +340,33 @@
 		gap: 16px;
 		padding: 10px 0;
 		border-top: var(--rule-ink);
-		border-bottom: var(--rule);
 	}
 	.count {
-		margin: 0;
+		margin: 0 0 0 auto;
 		white-space: nowrap;
+	}
+	.hide-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		height: 36px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ink);
+		cursor: pointer;
+		font-family: var(--font-body);
+		font-size: 13px;
+		font-weight: 600;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+	.hide-btn:hover {
+		text-decoration: underline;
+		text-underline-offset: 4px;
+	}
+	.hide-btn .num {
+		font-variant-numeric: tabular-nums;
 	}
 	.filter-btn {
 		display: none;
@@ -345,7 +403,7 @@
 		border-top: 1px solid currentColor;
 	}
 	.sort {
-		margin-left: auto;
+		margin-left: 8px;
 	}
 	.sort label {
 		display: flex;
@@ -398,10 +456,36 @@
 		text-underline-offset: 3px;
 	}
 	.body {
+		--fw: 375px; /* filter column */
+		--fgap: clamp(32px, 4vw, 64px); /* column → grid, Vibram-style breathing room */
 		display: grid;
-		grid-template-columns: 232px minmax(0, 1fr);
-		gap: clamp(24px, 3vw, 48px);
-		padding-top: 28px;
+		grid-template-columns: var(--fw) minmax(0, 1fr);
+		column-gap: var(--fgap);
+		padding-top: 32px;
+	}
+	/* Show/Hide (desktop only): the column animates to 0 and the grid widens (snappier than the reference's 0.5s). */
+	@media (min-width: 1024px) {
+		.body.ready {
+			transition:
+				grid-template-columns var(--dur) var(--ease),
+				column-gap var(--dur) var(--ease);
+		}
+		.body.collapsed {
+			grid-template-columns: 0px minmax(0, 1fr);
+			column-gap: 0px;
+		}
+		.facets {
+			transition: opacity var(--dur-fast) var(--ease) 80ms;
+		}
+		.collapsed .facets {
+			opacity: 0;
+			pointer-events: none;
+			transition-delay: 0ms; /* fade out first when hiding, fade in after the column opens when showing */
+		}
+		/* Keep the options laid out at full width while the column animates (clipped, never re-wrapped). */
+		.groups {
+			min-width: calc(var(--fw) - 32px);
+		}
 	}
 	.facets {
 		align-self: start;
@@ -409,17 +493,41 @@
 		top: calc(var(--header-h) + 16px);
 		max-height: calc(100vh - var(--header-h) - 32px);
 		overflow-y: auto;
+		overflow-x: hidden;
+		scrollbar-gutter: stable; /* the scrollbar always has its own lane: opening/closing groups never changes the width */
 		display: flex;
 		flex-direction: column;
+		padding-right: 12px; /* room between the options and the scrollbar */
+	}
+	/* House-accent scrollbar on the filter column (desktop) and drawer (mobile). */
+	.facets,
+	.groups {
+		scrollbar-width: thin;
+		scrollbar-color: var(--accent) transparent;
+	}
+	.facets::-webkit-scrollbar,
+	.groups::-webkit-scrollbar {
+		width: 6px;
+	}
+	.facets::-webkit-scrollbar-track,
+	.groups::-webkit-scrollbar-track {
+		background: transparent;
+	}
+	.facets::-webkit-scrollbar-thumb,
+	.groups::-webkit-scrollbar-thumb {
+		background: var(--accent);
+		border-radius: 3px;
 	}
 	.d-head,
 	.d-foot {
 		display: none;
 	}
 	details {
-		border-bottom: var(--rule);
-		padding-bottom: 14px;
-		margin-bottom: 14px;
+		border-bottom: var(--rule-ink);
+		padding: 22px 0 28px;
+	}
+	details:not([open]) {
+		padding-bottom: 8px;
 	}
 	summary {
 		list-style: none;
@@ -427,17 +535,20 @@
 		display: flex;
 		justify-content: space-between;
 		color: var(--ink);
-		padding: 2px 0 12px;
+		padding: 2px 0 18px;
+		font-size: 16px;
+		font-weight: 600;
 	}
 	summary::-webkit-details-marker {
 		display: none;
 	}
 	summary::after {
 		content: '−';
-		font-size: 13px;
+		font-size: 20px;
 		line-height: 1;
 	}
-	details:not([open]) summary::after {
+	details:not([open]) summary::after,
+	.facets :global(details[data-closing] > summary::after) {
 		content: '+';
 	}
 	.checks,
@@ -449,23 +560,23 @@
 	.checks a,
 	.checks .off {
 		display: grid;
-		grid-template-columns: 14px 1fr auto;
+		grid-template-columns: 20px 1fr auto;
 		align-items: center;
-		gap: 10px;
-		padding: 6px 0;
-		font-size: 14px;
+		gap: 15px;
+		padding: 10px 0;
+		font-size: 18px;
 	}
 	.checks .off {
 		color: var(--grey-2);
 	}
 	.checks .c {
-		font-size: 11px;
+		font-size: 14px;
 		color: var(--grey-2);
 		font-variant-numeric: tabular-nums;
 	}
 	.box {
-		width: 14px;
-		height: 14px;
+		width: 20px;
+		height: 20px;
 		border: 1px solid var(--grey-2);
 		position: relative;
 		transition:
@@ -482,40 +593,57 @@
 	.checks a.on .box::after {
 		content: '';
 		position: absolute;
-		left: 4px;
-		top: 1px;
-		width: 4px;
-		height: 8px;
+		left: 6px;
+		top: 2px;
+		width: 6px;
+		height: 11px;
 		border: solid var(--white);
-		border-width: 0 1.5px 1.5px 0;
+		border-width: 0 2px 2px 0;
 		transform: rotate(45deg);
 	}
 	.checks a.on .t {
 		font-weight: 600;
 	}
-	.sw {
-		width: 14px;
-		height: 14px;
+	.palette {
+		list-style: none;
+		margin: 0;
+		padding: 4px 0 2px 3px; /* room for the selected ring */
+		display: grid;
+		grid-template-columns: repeat(auto-fill, 38px);
+		gap: 16px;
+	}
+	.palette .sw {
+		display: block;
+		width: 38px;
+		height: 38px;
+		transition: outline-color var(--dur-fast) var(--ease);
+		outline: 1px solid transparent;
+		outline-offset: 3px;
 	}
 	.sw.light {
 		box-shadow: inset 0 0 0 1px var(--grey-3);
 	}
-	.checks a.on .sw {
-		outline: 1px solid var(--ink);
-		outline-offset: 2px;
+	.palette .sw:hover {
+		outline-color: var(--grey-2);
+	}
+	.palette .sw.on {
+		outline: 2px solid var(--ink);
+	}
+	.palette .sw:focus-visible {
+		outline: 2px solid var(--accent);
 	}
 	.sizes {
 		display: grid;
 		grid-template-columns: repeat(4, 1fr);
-		gap: 4px;
+		gap: 12px;
 	}
 	.sizes a,
 	.sizes .off {
 		display: grid;
 		place-items: center;
-		height: 36px;
+		height: 52px;
 		border: var(--rule);
-		font-size: 12px;
+		font-size: 17px;
 		font-variant-numeric: tabular-nums;
 		transition:
 			border-color var(--dur-fast) var(--ease),
@@ -536,13 +664,13 @@
 	}
 	.price {
 		display: grid;
-		gap: 10px;
+		gap: 14px;
 	}
 	.pr-vals {
 		display: flex;
 		justify-content: space-between;
 		margin: 0;
-		font-size: 13px;
+		font-size: 18px;
 		font-variant-numeric: tabular-nums;
 	}
 	.range {
@@ -609,7 +737,7 @@
 		outline: none;
 	}
 	.price .go {
-		height: 36px;
+		height: 50px;
 	}
 	.scrim {
 		display: none;
@@ -637,6 +765,9 @@
 	@media (max-width: 1023px) {
 		.filter-btn {
 			display: inline-flex;
+		}
+		.hide-btn {
+			display: none;
 		}
 		.body {
 			grid-template-columns: minmax(0, 1fr);

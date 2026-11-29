@@ -30,7 +30,7 @@ cd api && cargo clippy -- -D warnings && cargo test
 ## Rules
 
 - **Design**: white-first. Tokens live in `web/src/app.css` (`--ink`, `--white`, `--grey-1`, `--grey-2`, `--accent #FF4F1F`). Accent only for star, sale, focus, cart badge. Font: **Poppins** only (400/500/600/700; headings uppercase, tight tracking; labels/prices/specs `tabular-nums` + uppercase tracking). No monospace. Self-hosted via `@fontsource/poppins` (latin subsets, bundled to `/_app/immutable`).
-- **Motion < 300ms**. Use `--dur-fast 150ms` / `--dur 200ms` / `--dur-slow 250ms`. Never exceed 300ms. Honour `prefers-reduced-motion`.
+- **Motion < 300ms**. Use `--dur-fast 150ms` / `--dur 200ms` / `--dur-slow 250ms`. Never exceed 300ms (exception: announcement-bar scroll, PLAN 68). **Don't** gate animations on `prefers-reduced-motion` — owner decision 2026-11-29: the site animates the same for everyone (PLAN 10).
 - **Logos**: `web/src/lib/components/Logo.svelte` and `Star.svelte` inline SVG with `fill="currentColor"`. Don't use the raw black SVG files on dark backgrounds.
 - **SEO**: every route sets `<svelte:head>` via `Seo.svelte` (title, description, canonical, OG, Twitter, JSON-LD). Products → `Product`/`Offer`; posts → `BlogPosting`. SSR always on for public routes. Images need `alt`, `width`, `height`.
 - **B2B**: “operator” in code (`orgs`, `/api/operator/*`, `/admin/operators`) = any B2B account — commercial operators **and retailers/stockists**, all through the same portal (PLAN 6).

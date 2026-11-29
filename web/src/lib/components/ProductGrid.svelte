@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { prefersReducedMotion } from 'svelte/motion';
 	import type { Product, ProductSummary } from '$lib/types';
 	import { quickAdd } from '$lib/quickadd';
 	import ProductCard from './ProductCard.svelte';
@@ -9,10 +8,19 @@
 	import Icon from './Icon.svelte';
 	let {
 		products,
-		cols = 4,
+		cols = 3,
 		carousel = false,
-		label = 'Products'
-	}: { products: ProductSummary[]; cols?: 3 | 4; /** one swipeable row with arrow buttons */ carousel?: boolean; label?: string } = $props();
+		label = 'Products',
+		tight = false
+	}: {
+		products: ProductSummary[];
+		cols?: 3 | 4;
+		/** one swipeable row with arrow buttons */
+		carousel?: boolean;
+		label?: string;
+		/** listing pages: narrow gutters, tall row gaps (PLAN 69) */
+		tight?: boolean;
+	} = $props();
 
 	let busy = $state<string | null>(null);
 	let sheet = $state<Product | null>(null);
@@ -29,7 +37,7 @@
 		}
 	}
 
-	// Carousel: arrows page by ~one viewport of cards with a short eased scroll (< 300ms, none if reduced motion).
+	// Carousel: arrows page by ~one viewport of cards with a short eased glide (250ms; always animates — PLAN 10).
 	let track = $state<HTMLUListElement | null>(null);
 	let atStart = $state(true);
 	let atEnd = $state(false);
@@ -42,21 +50,27 @@
 		void products.length;
 		edges();
 	});
+	let glide = 0; // newest glide wins; a quick second click restarts from the current position
 	function step(dir: -1 | 1) {
 		if (!track) return;
+		const id = ++glide;
 		const el = track;
-		const card = el.querySelector('li')?.getBoundingClientRect().width ?? el.clientWidth;
-		const perPage = Math.max(1, Math.floor(el.clientWidth / card));
-		const to = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + dir * perPage * (card + 16)));
-		if (prefersReducedMotion.current) {
-			el.scrollLeft = to;
-			return;
-		}
+		// Aim at a real card edge (gaps differ by breakpoint) so re-enabling snap at the end never jumps.
+		const cards = [...el.querySelectorAll<HTMLLIElement>(':scope > li')];
+		if (!cards.length) return;
+		const base = cards[0].offsetLeft;
+		const pos = (i: number) => cards[i].offsetLeft - base;
+		const perPage = Math.max(1, Math.floor(el.clientWidth / cards[0].offsetWidth));
 		const from = el.scrollLeft;
+		let cur = 0;
+		while (cur + 1 < cards.length && pos(cur + 1) <= from + 2) cur++;
+		const next = Math.max(0, Math.min(cards.length - 1, cur + dir * perPage));
+		const to = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, pos(next)));
 		const t0 = performance.now();
 		const ms = 250;
 		el.style.scrollSnapType = 'none'; // snapping fights a scripted scroll
 		const tick = (now: number) => {
+			if (id !== glide) return;
 			const k = Math.min(1, (now - t0) / ms);
 			el.scrollLeft = from + (to - from) * (1 - Math.pow(1 - k, 3));
 			if (k < 1) requestAnimationFrame(tick);
@@ -77,7 +91,7 @@
 		<button type="button" class="arrow next" aria-label="Next products" disabled={atEnd} onclick={() => step(1)}><Icon name="arrow" size={18} /></button>
 	</div>
 {:else}
-	<ul class="grid c{cols}">
+	<ul class="grid c{cols}" class:tight>
 		{#each products as p, i (p.id)}
 			<li><ProductCard product={p} eager={i < 2} onquick={quick} quickBusy={busy === p.id} /></li>
 		{/each}
@@ -102,14 +116,44 @@
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
 	}
-	@media (min-width: 1500px) {
-		.c3 {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
-		}
-	}
 	@media (min-width: 2000px) {
 		.c4 {
 			grid-template-columns: repeat(5, minmax(0, 1fr));
+		}
+	}
+	/* Catalog view (PLAN 69, after Vibram's PLP): tight 8px gutters, tall rows; card text stacks —
+	   sentence-case title (regular weight, not uppercase), small descriptor, then the price. */
+	.grid.tight {
+		gap: 88px 8px;
+	}
+	.grid.tight :global(.meta) {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 18px;
+		padding: 22px 8px 0;
+	}
+	.grid.tight :global(.meta .gender) {
+		display: block;
+	}
+	.grid.tight :global(.meta h3) {
+		font-size: 22px;
+		font-weight: 400;
+		text-transform: none;
+		letter-spacing: -0.005em;
+		line-height: 1.25;
+		margin-bottom: 8px;
+	}
+	@media (max-width: 600px) {
+		.grid.tight {
+			gap: 48px 8px;
+		}
+		.grid.tight :global(.meta) {
+			gap: 12px;
+			padding: 14px 4px 0;
+		}
+		.grid.tight :global(.meta h3) {
+			font-size: 17px;
+			margin-bottom: 4px;
 		}
 	}
 	@media (max-width: 420px) {

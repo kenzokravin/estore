@@ -80,7 +80,7 @@ Admins `agents-qa@southstar.test`, `qa5-super@southstar.test` (pw `qa5-super-pas
 
 ## Gotchas
 
-- This Windows machine reports `prefers-reduced-motion: reduce`, so animations (incl. gallery zoom) are skipped by design. Override in DevTools → Rendering to see them.
+- This Windows machine reports `prefers-reduced-motion: reduce`; since 2026-11-29 the site ignores it (PLAN 10), so animations show here as for everyone.
 - "ACP" in code = Agentic Commerce Protocol, not the admin panel.
 - `audit_log` is append-only (DB trigger) — never add update/delete paths.
 - Never link `/admin` or list it in robots/sitemap.

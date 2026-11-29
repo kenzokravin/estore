@@ -15,9 +15,11 @@ type ProductSummary = {
   price: Money; compare_at: Money | null;           // lowest variant price
   image: Image | null; hover_image: Image | null;
   featured: boolean; badges: string[];              // e.g. ["new","sale"]
+  gender: "mens" | "womens" | "unisex" | "kids" | null; // listing cards show it above the title (PLAN 63/69)
 };
 
-type Image = { url: string; alt: string; width: number; height: number; srcset: string | null };
+type Image = { url: string; alt: string; width: number; height: number; srcset: string | null;
+               colour?: string };                  // product photos: Colour option value shown (PLAN 71); omitted when unset
 
 type Product = ProductSummary & {
   description_html: string;

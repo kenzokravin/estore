@@ -41,6 +41,10 @@ class CartState {
 			qty <= 0 ? call<Cart>('DELETE', `/api/cart/items/${id}`) : call<Cart>('PATCH', `/api/cart/items/${id}`, { qty })
 		);
 	}
+	/** Empty the cart (DELETE /api/cart/clear). */
+	clear() {
+		return this.run(() => call<Cart>('DELETE', '/api/cart/clear'));
+	}
 	applyCode(code: string) {
 		return this.run(() => call<Cart>('POST', '/api/cart/code', { code }));
 	}

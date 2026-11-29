@@ -352,9 +352,4 @@
 			display: none;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.slide img {
-			transition: none;
-		}
-	}
 </style>

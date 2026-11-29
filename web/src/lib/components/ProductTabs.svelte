@@ -2,6 +2,7 @@
 	import type { Product } from '$lib/types';
 	import SpecTable from './SpecTable.svelte';
 	import SizeChart from './SizeChart.svelte';
+	import { collapse } from '$lib/actions/collapse';
 
 	/** stacked: always an accordion (used in the buy column under Add To Cart). */
 	let { product: p, freeShipping = '$150', stacked = false }: { product: Product; freeShipping?: string; stacked?: boolean } = $props();
@@ -21,9 +22,19 @@
 	let open = $state<string | null>('details');
 	let heads: HTMLButtonElement[] = $state([]);
 
+	// Tab row on desktop, accordion otherwise; panels animate either way (lib/actions/collapse).
+	let desktop = $state(false);
+	$effect(() => {
+		const mq = matchMedia('(min-width: 901px)');
+		const set = () => (desktop = mq.matches);
+		set();
+		mq.addEventListener('change', set);
+		return () => mq.removeEventListener('change', set);
+	});
+	const accordion = $derived(stacked || !desktop);
+
 	function toggle(id: string) {
-		const desktop = !stacked && matchMedia('(min-width: 901px)').matches;
-		open = open === id && !desktop ? null : id;
+		open = open === id && accordion ? null : id;
 	}
 
 	function onKey(e: KeyboardEvent, i: number) {
@@ -50,7 +61,8 @@
 				{t.label}<span class="pm" aria-hidden="true"></span>
 			</button>
 		</h2>
-		<div class="panel" id="panel-{t.id}" role="region" aria-labelledby="tab-{t.id}" hidden={open !== t.id}>
+		<!-- `hidden` here is the SSR/first-paint state; the action drives it (with animation) after mount. -->
+		<div class="panel" id="panel-{t.id}" role="region" aria-labelledby="tab-{t.id}" hidden={t.id !== 'details'} use:collapse={{ show: open === t.id, accordion }}>
 			{#if t.id === 'details'}
 				<div class="prose desc">{@html p.description_html}</div>
 			{:else if t.id === 'specs'}
@@ -91,9 +103,6 @@
 </section>
 
 <style>
-	.tabs {
-		border-top: var(--rule-ink);
-	}
 	.head {
 		margin: 0;
 		font: inherit;

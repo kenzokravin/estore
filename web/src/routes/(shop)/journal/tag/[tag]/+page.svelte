@@ -108,9 +108,4 @@
 			grid-template-columns: 1fr;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.others a {
-			transition: none;
-		}
-	}
 </style>

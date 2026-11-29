@@ -104,7 +104,6 @@
 
 <style>
 	.ft {
-		border-top: var(--rule-ink);
 		margin-top: clamp(64px, 10vw, 140px);
 	}
 	.top {

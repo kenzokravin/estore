@@ -47,9 +47,4 @@
 		padding: 2px 6px;
 		font-size: 10px;
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.t {
-			transition: none;
-		}
-	}
 </style>

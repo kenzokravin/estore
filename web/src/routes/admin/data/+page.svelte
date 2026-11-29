@@ -614,9 +614,4 @@
 			font-size: 22px;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.plot {
-			transition: none;
-		}
-	}
 </style>

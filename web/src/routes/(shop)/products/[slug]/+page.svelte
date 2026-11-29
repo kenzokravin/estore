@@ -36,6 +36,14 @@
 		complete ? (p.variants.find((v) => p.options.every((o) => v.options[o.name] === selected[o.name])) ?? null) : null
 	);
 	const shown = $derived(variant ?? p.variants[0]);
+	// Picking a colour jumps the gallery to that colour's first photo, when one is tagged (PLAN 71).
+	const colourName = $derived(p.options.find((o) => isColourOption(o.name))?.name ?? null);
+	const pickedColour = $derived(colourName ? selected[colourName] : undefined);
+	$effect(() => {
+		if (!pickedColour) return;
+		const i = p.images.findIndex((im) => im.colour === pickedColour);
+		if (i >= 0) slide = i;
+	});
 	// The size-like option (first non-colour) carries the Size Chart link.
 	const sizeOption = $derived(p.options.find((o) => !isColourOption(o.name))?.name ?? null);
 	// Whole units: the threshold is AUD, so other currencies show a rounded equivalent.
@@ -165,7 +173,7 @@
 {#if data.related.length}
 	<section class="section wrap wide rel" aria-labelledby="rel">
 		<h2 id="rel" class="rel-title">You May Also Like</h2>
-		<ProductGrid products={data.related} />
+		<ProductGrid products={data.related} cols={4} />
 	</section>
 {/if}
 
@@ -240,7 +248,6 @@
 	.rel-title {
 		margin-bottom: 32px;
 		padding-bottom: 20px;
-		border-bottom: var(--rule-ink);
 	}
 	.modal-note {
 		margin: 16px 0 0;

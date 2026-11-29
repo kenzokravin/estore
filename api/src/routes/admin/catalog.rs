@@ -219,6 +219,9 @@ fn validate(p: &mut ProductIn) -> AppResult<()> {
     if p.images.iter().any(|i| i.alt.trim().is_empty()) {
         return Err(AppError::bad("alt_required", "Every image needs alt text"));
     }
+    if p.images.iter().any(|i| i.colour.as_deref().is_some_and(|c| c.trim().chars().count() > 60)) {
+        return Err(AppError::bad("invalid_image_colour", "Image colours are up to 60 characters"));
+    }
     for v in &p.variants {
         if v.sku.trim().is_empty() || v.price < 0 || v.stock < 0 {
             return Err(AppError::bad("invalid_variant", "Each variant needs a SKU, a price ≥ 0 and stock ≥ 0"));
@@ -386,7 +389,7 @@ pub async fn load_product(conn: &mut PgConnection, id: Uuid) -> AppResult<Value>
     .fetch_all(&mut *conn)
     .await?;
     let images: Vec<Image> = sqlx::query_as(
-        "SELECT url, alt, width, height, srcset FROM product_images WHERE product_id = $1 ORDER BY position",
+        "SELECT url, alt, width, height, srcset, colour FROM product_images WHERE product_id = $1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *conn)
@@ -450,7 +453,7 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
     }
     sqlx::query("DELETE FROM product_images WHERE product_id = $1").bind(id).execute(&mut *conn).await?;
     for (i, im) in p.images.iter().enumerate() {
-        sqlx::query("INSERT INTO product_images (product_id, url, alt, width, height, srcset, position) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        sqlx::query("INSERT INTO product_images (product_id, url, alt, width, height, srcset, position, colour) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
             .bind(id)
             .bind(&im.url)
             .bind(im.alt.trim())
@@ -458,6 +461,7 @@ async fn write_nested(conn: &mut PgConnection, id: Uuid, p: &ProductIn, actor: &
             .bind(im.height)
             .bind(&im.srcset)
             .bind(i as i32)
+            .bind(im.colour.as_deref().map(str::trim).filter(|c| !c.is_empty()))
             .execute(&mut *conn)
             .await?;
     }

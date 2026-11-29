@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { ProductSummary } from '$lib/types';
+	import { GENDER_LABEL } from '$lib/filters';
 	import Price from './Price.svelte';
 	import Icon from './Icon.svelte';
 
@@ -53,6 +54,7 @@
 	</div>
 	<div class="meta">
 		<div>
+			{#if product.gender && GENDER_LABEL[product.gender]}<p class="gender">{GENDER_LABEL[product.gender]}</p>{/if}
 			<h3>{product.title}</h3>
 			{#if product.subtitle}<p class="label">{product.subtitle}</p>{/if}
 		</div>
@@ -155,6 +157,7 @@
 		font-family: var(--font-body);
 		font-variant-numeric: tabular-nums;
 		font-size: 10px;
+		font-weight: 700;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
 		padding: 4px 8px;
@@ -171,6 +174,16 @@
 		align-items: flex-start;
 		gap: 12px;
 		padding-top: 14px;
+	}
+	/* Gender line: catalog view only (shown by ProductGrid's .tight), like Vibram's "MEN"/"WOMEN". */
+	.gender {
+		display: none;
+		margin: 0 0 8px;
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: var(--ink);
 	}
 	h3 {
 		font-size: 14px;

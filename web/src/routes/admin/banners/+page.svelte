@@ -4,6 +4,7 @@
 	import AnnouncementBars from '$lib/components/AnnouncementBars.svelte';
 	import { adm } from '$lib/admin/api';
 	import { load } from '$lib/admin/mock';
+	import { ApiFail } from '$lib/client';
 
 	let { data } = $props();
 
@@ -18,10 +19,14 @@
 		{ hex: '#F2F2F0', name: 'Light Grey' }
 	];
 
+	const HEX = /^#[0-9A-F]{6}$/i;
+	const isCustom = (bg: string) => !SWATCHES.some((s) => s.hex === bg.toUpperCase());
+	let hexDraft = $state<Record<number, string>>({});
 	let rows = $state<Row[]>([]);
 	let err = $state<string | null>(null);
 	let saved = $state('');
 	let busy = $state(false);
+	let okAt = $state<number | null>(null);
 	let nextKey = 0;
 
 	const snapshot = () => JSON.stringify(rows.map(({ key: _, ...r }) => r));
@@ -51,8 +56,15 @@
 		try {
 			const items = rows.map((r) => ({ message: r.message.trim(), link: r.link?.trim() || null, bg: r.bg, animate: r.animate, active: r.active }));
 			take((await adm.put<{ items: Saved[] }>('/banners', { items })).items);
+			okAt = Date.now();
 		} catch (x) {
-			err = (x as Error).message;
+			okAt = null;
+			// Make the common local-dev failures self-explanatory instead of a bare status.
+			if (data.demo) err = 'Demo mode: the API is unreachable, so nothing was saved.';
+			else if (x instanceof ApiFail && x.status === 403 && x.code !== 'step_up_required')
+				err = `Not saved (403). The API only accepts changes from its configured site address; open the admin at that address (e.g. http://localhost:5173), not ${location.origin}.`;
+			else if (x instanceof ApiFail && x.status === 404) err = 'Not saved: the API has no banners endpoint yet. Restart the API so migration 0025 and the new routes load.';
+			else err = `Not saved: ${(x as Error).message}`;
 		} finally {
 			busy = false;
 		}
@@ -69,8 +81,9 @@
 		</div>
 	</header>
 	{#if err}<p class="notice err" role="alert">{err}</p>{/if}
+	{#if okAt && !dirty}<p class="notice ok" role="status">Saved. Live on the site now; reload any open shop tab to see it.</p>{/if}
 
-	<p class="hint">Thin strips above the site header, shown top to bottom in this order on every shop page. Inactive banners are kept but hidden. Changes go live within a minute of saving.</p>
+	<p class="hint">Thin strips above the site header, shown top to bottom in this order on every shop page. Inactive banners are kept but hidden. Changes go live as soon as you save.</p>
 
 	<ol class="list">
 		{#each rows as r, i (r.key)}
@@ -100,9 +113,29 @@
 						{#each SWATCHES as s (s.hex)}
 							<button type="button" class="sw" class:on={r.bg.toUpperCase() === s.hex} style="--c: {s.hex}" aria-label={s.name} aria-pressed={r.bg.toUpperCase() === s.hex} title={s.name} onclick={() => (r.bg = s.hex)}></button>
 						{/each}
-						<label class="custom" title="Custom colour">
-							<input type="color" bind:value={r.bg} aria-label="Custom background colour" />
-							<span class="hex">{r.bg.toUpperCase()}</span>
+						<label class="sw wheel" class:on={isCustom(r.bg)} title="Custom colour" style="--c: {r.bg}">
+							<input type="color" value={r.bg} oninput={(e) => (r.bg = e.currentTarget.value.toUpperCase())} aria-label="Pick a custom background colour" />
+							<span class="dot" aria-hidden="true"></span>
+						</label>
+						<label class="hexin">
+							<span class="visually-hidden">Hex colour</span>
+							<input
+								value={r.bg.toUpperCase()}
+								maxlength="7"
+								spellcheck="false"
+								autocomplete="off"
+								class:bad={!HEX.test(hexDraft[r.key] ?? r.bg)}
+								oninput={(e) => {
+									let v = e.currentTarget.value.trim().toUpperCase();
+									if (v && !v.startsWith('#')) v = '#' + v;
+									hexDraft[r.key] = v;
+									if (HEX.test(v)) r.bg = v;
+								}}
+								onblur={(e) => {
+									delete hexDraft[r.key];
+									e.currentTarget.value = r.bg.toUpperCase();
+								}}
+							/>
 						</label>
 					</div>
 				</div>
@@ -211,25 +244,50 @@
 		outline: 2px solid var(--ink);
 		outline-offset: 2px;
 	}
-	.custom {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		margin-left: 4px;
-		cursor: pointer;
+	/* Custom: a colour-wheel swatch (opens the system picker) showing the current colour in its centre,
+	   plus an editable hex field for exact brand colours. */
+	.wheel {
+		position: relative;
+		display: grid;
+		place-items: center;
+		border-radius: 50%;
+		border: 0;
+		background: conic-gradient(#ff4f1f, #ffd21f, #3ccf6e, #1fb5ff, #5b4bff, #e33fd0, #ff4f1f);
 	}
-	.custom input {
-		width: 36px;
-		height: 32px;
+	.wheel input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
 		padding: 0;
-		border: 1px solid var(--grey-3);
-		background: none;
-		cursor: pointer;
+		border: 0;
 	}
-	.hex {
+	.wheel .dot {
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: var(--c);
+		box-shadow: 0 0 0 2px var(--white);
+		pointer-events: none;
+	}
+	.wheel:has(input:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.hexin input {
+		width: 92px;
+		height: 32px;
+		padding: 0 8px;
+		border: 1px solid var(--grey-3);
+		font-family: var(--font-body);
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
-		color: var(--grey-2);
+		letter-spacing: 0.06em;
+	}
+	.hexin input.bad {
+		border-color: var(--accent);
 	}
 	.btns {
 		display: flex;

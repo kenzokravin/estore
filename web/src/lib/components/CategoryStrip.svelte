@@ -107,11 +107,6 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
-	@media (prefers-reduced-motion: reduce) {
-		img {
-			transition: none;
-		}
-	}
 	@media (max-width: 600px) {
 		ul {
 			grid-auto-columns: 36%;

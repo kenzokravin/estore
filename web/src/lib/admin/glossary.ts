@@ -700,7 +700,7 @@ const g = {
 	},
 	announcement_bars: {
 		label: 'Banners',
-		definition: 'Thin announcement strips above the site header on every shop page (e.g. free-shipping thresholds, a new drop). Each has a message (up to 160 characters), an optional link (a page on this site like /sale, or an https address), a background colour (text switches between black and white automatically for contrast) and an optional slow left-to-right scroll, which pauses on hover and stays still for visitors who prefer reduced motion. Shown top to bottom in the order listed; up to 6. Hidden while the store is paused.'
+		definition: 'Thin announcement strips above the site header on every shop page (e.g. free-shipping thresholds, a new drop). Each has a message (up to 160 characters), an optional link (a page on this site like /sale, or an https address), a background colour (text switches between black and white automatically for contrast) and an optional slow left-to-right scroll, which pauses on hover. Shown top to bottom in the order listed; up to 6. Hidden while the store is paused.'
 	},
 	shop_categories: {
 		label: 'Shop Categories',

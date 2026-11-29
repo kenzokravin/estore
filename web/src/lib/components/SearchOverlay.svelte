@@ -2,7 +2,6 @@
 	import { page } from '$app/state';
 	import { goto, afterNavigate } from '$app/navigation';
 	import { fade } from 'svelte/transition';
-	import { prefersReducedMotion } from 'svelte/motion';
 	import type { ProductList, ProductSummary } from '$lib/types';
 	import { call } from '$lib/client';
 	import Icon from './Icon.svelte';
@@ -21,7 +20,7 @@
 
 	const cur = () => (page.data.currency ? `currency=${encodeURIComponent(page.data.currency)}` : '');
 	const term = $derived(q.trim());
-	const dur = $derived(prefersReducedMotion.current ? 0 : 150);
+	const dur = 150;
 
 	function close() {
 		open = false;
@@ -128,7 +127,7 @@
 					{#if results?.total}<a class="all label" href="/shop?q={encodeURIComponent(term)}">View All Results</a>{/if}
 				</div>
 				{#if results?.items.length}
-					<ProductGrid products={results.items} />
+					<ProductGrid products={results.items} cols={4} />
 				{:else if results && trending.length}
 					<p class="label sub">Try One Of These</p>
 					<ul class="chips">
@@ -144,7 +143,7 @@
 				{/if}
 				{#if picks.length}
 					<h2 class="label">You Might Like</h2>
-					<ProductGrid products={picks} />
+					<ProductGrid products={picks} cols={4} />
 				{/if}
 			{/if}
 		</div>

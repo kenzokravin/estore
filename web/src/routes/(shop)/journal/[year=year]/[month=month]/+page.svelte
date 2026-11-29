@@ -122,9 +122,4 @@
 			text-align: center;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.m {
-			transition: none;
-		}
-	}
 </style>

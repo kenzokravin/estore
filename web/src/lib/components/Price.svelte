@@ -25,7 +25,7 @@
 		align-items: baseline;
 		gap: 8px;
 		font-size: 15px;
-		font-weight: 500;
+		font-weight: 600;
 		letter-spacing: 0.02em;
 		flex-wrap: wrap;
 		row-gap: 2px;
@@ -43,7 +43,7 @@
 		color: var(--grey-2);
 	}
 	.was {
-		font-weight: 400;
+		font-weight: 500;
 	}
 	.off {
 		align-self: center;
@@ -51,7 +51,7 @@
 		background: var(--accent);
 		color: var(--white);
 		font-size: max(10px, 0.7em);
-		font-weight: 600;
+		font-weight: 700;
 		letter-spacing: 0.06em;
 		line-height: 1.3;
 	}
